@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   CLICK_REACTIONS,
   ENVIRONMENTS,
@@ -38,6 +38,21 @@ import {
   sendRecordEmail,
   sendViaWeb3Forms,
 } from '../src/lib/records';
+import {
+  RECORD_DB_NAME,
+  RECORD_STORE_NAME,
+  buildExportFilename,
+  buildRecordEntry,
+  clearRecords,
+  deleteRecord,
+  exportRecordsAsJson,
+  exportRecordsAsText,
+  getEmailStatusLabel,
+  listRecords,
+  sanitizeRecordEntry,
+  saveRecord,
+  updateRecord,
+} from '../src/lib/recordDb';
 
 describe('桃气小伴：换装素材', () => {
   it('提供多种发型、服装、鞋子与环境，并支持点击互动', () => {
@@ -332,5 +347,110 @@ describe('记录页：邮件发送', () => {
     });
     expect(timeout.ok).toBe(false);
     expect(timeout.error).toContain('超时');
+  });
+});
+
+describe('记录页：数据库存储', () => {
+  beforeEach(async () => {
+    await clearRecords();
+  });
+
+  it('数据库名与表名固定，记录会被整理成结构化文档', () => {
+    expect(RECORD_DB_NAME).toBe('peachy-tv-db');
+    expect(RECORD_STORE_NAME).toBe('records');
+
+    const entry = buildRecordEntry({
+      target: 'demon',
+      content: ' 今天有点不开心 ',
+      time: new Date('2026-12-28T08:00:00'),
+      channel: 'formsubmit',
+      emailStatus: 'pending',
+    });
+    expect(entry).toMatchObject({
+      target: 'demon',
+      role: '恶魔娘',
+      mood: RECORD_TARGETS.demon.mood,
+      content: '今天有点不开心',
+      words: 7,
+      emailTo: RECORD_EMAIL,
+      channel: 'formsubmit',
+      emailStatus: 'pending',
+    });
+    expect(entry.id).toMatch(/^rec_/);
+    expect(entry.createdAt).toBe(new Date('2026-12-28T08:00:00').toISOString());
+    expect(entry).toHaveProperty('time');
+    expect(entry).toHaveProperty('updatedAt');
+
+    expect(buildRecordEntry({ target: 'angel', content: '   ' })).toBeNull();
+    expect(sanitizeRecordEntry(null)).toBeNull();
+    expect(sanitizeRecordEntry({ content: 'x', target: 'unknown' }).target).toBe('angel');
+    expect(getEmailStatusLabel('activation')).toContain('激活');
+    expect(getEmailStatusLabel('sent')).toContain('寄往邮箱');
+  });
+
+  it('支持新增、读取、更新与删除记录，并按时间倒序排列', async () => {
+    const first = await saveRecord(
+      buildRecordEntry({
+        target: 'angel',
+        content: '第一件开心的事',
+        time: new Date('2026-12-27T08:00:00'),
+      }),
+    );
+    const second = await saveRecord(
+      buildRecordEntry({
+        target: 'demon',
+        content: '第二件不开心的事',
+        time: new Date('2026-12-28T08:00:00'),
+      }),
+    );
+    let rows = await listRecords();
+    expect(rows).toHaveLength(2);
+    expect(rows.map((item) => item.id)).toEqual([second.id, first.id]);
+
+    const updated = await updateRecord(first.id, { emailStatus: 'sent', channel: 'web3forms' });
+    expect(updated).toMatchObject({ id: first.id, emailStatus: 'sent', channel: 'web3forms' });
+    expect(updated.content).toBe('第一件开心的事');
+
+    expect(await deleteRecord(second.id)).toBe(true);
+    rows = await listRecords();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(first.id);
+
+    await clearRecords();
+    expect(await listRecords()).toEqual([]);
+  });
+
+  it('可以把数据库记录导出为 JSON / 文本文件', async () => {
+    const entry = await saveRecord(
+      buildRecordEntry({
+        target: 'angel',
+        content: '今天吃到了草莓蛋糕',
+        time: new Date('2026-12-28T08:00:00'),
+        emailStatus: 'sent',
+      }),
+    );
+    const records = await listRecords();
+    const exported = JSON.parse(exportRecordsAsJson(records, new Date('2026-12-28T09:00:00')));
+    expect(exported.database).toBe(RECORD_DB_NAME);
+    expect(exported.table).toBe(RECORD_STORE_NAME);
+    expect(exported.total).toBe(1);
+    expect(exported.exportedAt).toBe(new Date('2026-12-28T09:00:00').toISOString());
+    expect(exported.records[0]).toMatchObject({
+      id: entry.id,
+      content: '今天吃到了草莓蛋糕',
+      emailStatus: 'sent',
+    });
+
+    const text = exportRecordsAsText(records);
+    expect(text).toContain('今天吃到了草莓蛋糕');
+    expect(text).toContain('天使娘');
+    expect(text).toContain(RECORD_STORE_NAME);
+
+    expect(buildExportFilename(new Date('2026-12-28T09:05:00'))).toBe(
+      'peachy-records-20261228-0905.json',
+    );
+    expect(buildExportFilename(new Date('2026-12-28T09:05:00'), 'txt')).toBe(
+      'peachy-records-20261228-0905.txt',
+    );
   });
 });

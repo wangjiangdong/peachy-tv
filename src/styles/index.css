@@ -6909,6 +6909,181 @@ p {
   color: var(--muted);
 }
 
+/* ---------- 记录页：IndexedDB 数据库 ---------- */
+
+.record-db-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--secondary-soft);
+}
+
+.record-db-bar__name {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--secondary-ink);
+  word-break: break-all;
+}
+
+.record-db-bar__actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
+.record-db-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: 10.5px;
+  font-weight: 700;
+  transition:
+    background 0.2s ease,
+    transform 0.15s ease;
+}
+
+.record-db-action:hover:not(:disabled) {
+  background: var(--primary-soft);
+  color: var(--primary-ink);
+}
+
+.record-db-action:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.record-db-action:disabled {
+  opacity: 0.45;
+}
+
+.record-db-action--danger:hover:not(:disabled) {
+  background: rgba(255, 110, 135, 0.14);
+  color: #c24c7b;
+}
+
+.record-history__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-top: 2px;
+}
+
+.record-history__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.record-history__tag--sent {
+  color: #1e8a61;
+}
+
+.record-history__tag--activation {
+  color: #b4690e;
+}
+
+.record-history__tag--failed {
+  color: #c24c7b;
+}
+
+.record-history__delete {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.record-history__delete:hover {
+  background: rgba(255, 110, 135, 0.12);
+  color: #c24c7b;
+}
+
+.record-history__empty {
+  margin: 0;
+  padding: 16px 10px;
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.record-form__pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.record-db-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border: 1px solid rgba(103, 201, 183, 0.45);
+  border-radius: 999px;
+  background: #e3f8ef;
+  color: #1e8a61;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.record-sent__db {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: var(--secondary-soft);
+  color: var(--secondary-ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.record-saved-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: #e3f8ef;
+  color: #1e8a61;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.record-saved-note svg {
+  flex: 0 0 auto;
+}
+
 /* ---------- 宽屏适配 ---------- */
 
 @media (min-width: 900px) {
