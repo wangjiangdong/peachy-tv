@@ -71,6 +71,7 @@ export const STORAGE_KEYS = {
   sources: 'peachy.v1.sources',
   game: 'peachy.v1.game',
   records: 'peachy.v1.records',
+  mail: 'peachy.v1.mail',
 };
 
 function clamp01(n) {

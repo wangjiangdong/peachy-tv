@@ -4,10 +4,13 @@ import {
   ArrowLeft,
   Check,
   Clock,
+  ExternalLink,
   Flame,
   Heart,
+  KeyRound,
   LoaderCircle,
   Mail,
+  RefreshCw,
   Send,
   Sparkles,
   X,
@@ -19,9 +22,13 @@ import {
   RECORD_EMAIL,
   RECORD_TARGETS,
   buildMailtoLink,
+  buildRecordText,
   getRecordTarget,
   sendRecordEmail,
 } from '../../lib/records';
+
+const WEB3FORMS_SITE = 'https://web3forms.com/';
+const MAIL163_URL = 'https://mail.163.com/';
 
 const CHARACTERS = [
   {
@@ -71,13 +78,22 @@ function sanitizeRecords(value) {
       target: item.target === 'demon' ? 'demon' : 'angel',
       content: item.content.slice(0, 600),
       time: typeof item.time === 'string' ? item.time : '',
-      via: item.via === 'mailto' ? 'mailto' : 'email',
+      via: ['web3forms', 'formsubmit', 'mailto'].includes(item.via) ? item.via : 'email',
     }))
     .slice(0, 12);
 }
 
+function sanitizeMail(value) {
+  const key =
+    value && typeof value === 'object' && typeof value.web3formsKey === 'string'
+      ? value.web3formsKey.trim().slice(0, 120)
+      : '';
+  return { web3formsKey: key };
+}
+
 export default function RecordApp({ onBack }) {
   const [history, setHistory] = usePersistentState(STORAGE_KEYS.records, [], sanitizeRecords);
+  const [mail, setMail] = usePersistentState(STORAGE_KEYS.mail, { web3formsKey: '' }, sanitizeMail);
   const [bubbles, setBubbles] = useState(() => ({
     angel: CHARACTERS[0].idleLine,
     demon: CHARACTERS[1].idleLine,
@@ -92,13 +108,19 @@ export default function RecordApp({ onBack }) {
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
   const [mailto, setMailto] = useState('');
+  const [activationNeeded, setActivationNeeded] = useState(false);
+  const [showMailSetup, setShowMailSetup] = useState(false);
+  const [keyDraft, setKeyDraft] = useState('');
+  const [copied, setCopied] = useState(false);
   const timersRef = useRef({});
+  const copyTimerRef = useRef(null);
 
   const activeTarget = activeId ? getRecordTarget(activeId) : null;
   const activeMeta = useMemo(
     () => CHARACTERS.find((item) => item.id === activeId) || null,
     [activeId],
   );
+  const hasMailKey = Boolean(mail.web3formsKey);
 
   const setPose = useCallback((id, expression, action) => {
     setPoses((prev) => ({
@@ -126,6 +148,7 @@ export default function RecordApp({ onBack }) {
       setDraft('');
       setError('');
       setMailto('');
+      setActivationNeeded(false);
       setSent(false);
       setSending(false);
     },
@@ -137,11 +160,11 @@ export default function RecordApp({ onBack }) {
     setActiveId(null);
     setError('');
     setMailto('');
+    setActivationNeeded(false);
     setSent(false);
   }, [sending]);
 
-  const handleSend = async (event) => {
-    event.preventDefault();
+  const submitRecord = async () => {
     if (!activeId || sending) return;
     const content = draft.trim();
     if (!content) {
@@ -151,7 +174,12 @@ export default function RecordApp({ onBack }) {
     setSending(true);
     setError('');
     setMailto('');
-    const result = await sendRecordEmail({ target: activeId, content });
+    setActivationNeeded(false);
+    const result = await sendRecordEmail({
+      target: activeId,
+      content,
+      accessKey: mail.web3formsKey,
+    });
     setSending(false);
     const meta = CHARACTERS.find((item) => item.id === activeId);
     if (result.ok) {
@@ -160,7 +188,7 @@ export default function RecordApp({ onBack }) {
         target: activeId,
         content,
         time: new Date().toLocaleString('zh-CN', { hour12: false }),
-        via: 'email',
+        via: result.channel === 'web3forms' ? 'web3forms' : 'formsubmit',
       };
       setHistory((prev) => [entry, ...prev].slice(0, 12));
       setSent(true);
@@ -168,20 +196,67 @@ export default function RecordApp({ onBack }) {
       setPose(activeId, meta?.clickExpression || 'happy', meta?.clickAction || 'heart');
     } else {
       setError(result.error || '发送失败，请稍后再试');
+      setActivationNeeded(Boolean(result.activationRequired));
       setMailto(buildMailtoLink({ target: activeId, content }));
       setBubbles((prev) => ({
         ...prev,
-        [activeId]: '呜…直接发送失败了，可以点下面的按钮用邮箱客户端发出哦',
+        [activeId]: result.activationRequired
+          ? '还差一步：请到 163 邮箱点击激活邮件，然后再重新发送哦～'
+          : '呜…直接发送没有成功，可以点下面的按钮用邮箱客户端发出哦',
       }));
     }
+  };
+
+  const handleSend = (event) => {
+    event.preventDefault();
+    submitRecord();
   };
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard?.writeText(RECORD_EMAIL);
+      setCopied(true);
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
     } catch {
       // 忽略剪贴板不可用
     }
+  };
+
+  const handleOpen163 = async () => {
+    if (activeTarget) {
+      try {
+        await navigator.clipboard?.writeText(
+          buildRecordText({ target: activeTarget.id, content: draft }),
+        );
+      } catch {
+        // 忽略剪贴板不可用
+      }
+    }
+    window.open(MAIL163_URL, '_blank', 'noopener,noreferrer');
+  };
+
+  const toggleMailSetup = () => {
+    setKeyDraft(mail.web3formsKey);
+    setShowMailSetup((prev) => !prev);
+  };
+
+  const handleSaveKey = (event) => {
+    event.preventDefault();
+    const key = keyDraft.trim();
+    setMail({ web3formsKey: key });
+    setShowMailSetup(false);
+    setBubbles((prev) => ({
+      ...prev,
+      angel: key
+        ? 'Web3Forms 快速通道已开启，现在发送会直接到达邮箱啦～'
+        : prev.angel,
+    }));
+  };
+
+  const handleClearKey = () => {
+    setKeyDraft('');
+    setMail({ web3formsKey: '' });
   };
 
   return (
@@ -208,6 +283,80 @@ export default function RecordApp({ onBack }) {
           <p className="record-kicker">PEACHY DIARY</p>
           <h1>今天的心情，交给谁保管？</h1>
           <p>点一下卡通形象，写下想说的话，发送后会寄到 {RECORD_EMAIL}</p>
+        </section>
+
+        <section
+          className={`record-channel ${hasMailKey ? 'is-ready' : ''}`}
+          aria-label="邮件通道设置"
+          data-channel={hasMailKey ? 'web3forms' : 'formsubmit'}
+        >
+          <div className="record-channel__status">
+            <span className="record-channel__icon" aria-hidden="true">
+              <Mail size={16} />
+            </span>
+            <div className="record-channel__text">
+              <strong>{hasMailKey ? 'Web3Forms 直邮通道已开启' : '默认邮件通道：FormSubmit'}</strong>
+              <span>
+                {hasMailKey
+                  ? `发送后会直接寄到 ${RECORD_EMAIL}，通常几秒内完成。`
+                  : '首次使用需在 163 邮箱点一次激活邮件；若觉得慢，可配置更快的 Web3Forms 通道。'}
+              </span>
+            </div>
+            <button type="button" className="record-channel__toggle" onClick={toggleMailSetup}>
+              {showMailSetup ? '收起' : '设置'}
+            </button>
+          </div>
+
+          {showMailSetup ? (
+            <div className="record-channel__setup">
+              <p className="record-channel__lead">
+                <KeyRound size={14} aria-hidden="true" /> 推荐：开启 Web3Forms 通道（发送更快、更稳定）
+              </p>
+              <ol className="record-channel__steps">
+                <li>
+                  打开{' '}
+                  <a href={WEB3FORMS_SITE} target="_blank" rel="noreferrer">
+                    web3forms.com <ExternalLink size={11} aria-hidden="true" />
+                  </a>
+                  ，输入邮箱 <b>{RECORD_EMAIL}</b>
+                </li>
+                <li>到 163 邮箱查收 Web3Forms 发来的邮件，复制里面的 Access Key</li>
+                <li>把 Access Key 粘贴到下面并保存（只保存在本机浏览器）</li>
+              </ol>
+              <form className="record-channel__form" onSubmit={handleSaveKey}>
+                <label className="sr-only" htmlFor="record-mail-key">
+                  Web3Forms Access Key
+                </label>
+                <input
+                  id="record-mail-key"
+                  type="text"
+                  value={keyDraft}
+                  onChange={(event) => setKeyDraft(event.target.value)}
+                  placeholder="粘贴 Web3Forms Access Key（形如 xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx）"
+                  maxLength={120}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button type="submit" className="record-primary record-primary--small" disabled={!keyDraft.trim()}>
+                  保存
+                </button>
+              </form>
+              <div className="record-channel__actions">
+                <a className="record-channel__link" href={MAIL163_URL} target="_blank" rel="noreferrer">
+                  <Mail size={13} aria-hidden="true" /> 打开 163 邮箱
+                </a>
+                {hasMailKey ? (
+                  <button type="button" className="record-channel__clear" onClick={handleClearKey}>
+                    清除通道
+                  </button>
+                ) : null}
+              </div>
+              <p className="record-channel__note">
+                未配置 Access Key 时仍使用 FormSubmit：第一次发送后请到 163 邮箱（含垃圾邮件）点击
+                FormSubmit 的「ACTIVATE FORM」激活邮件，之后即可正常收信。
+              </p>
+            </div>
+          ) : null}
         </section>
 
         <div className="record-duo">
@@ -346,23 +495,77 @@ export default function RecordApp({ onBack }) {
                   <span>{draft.trim().length} / 600</span>
                   <span>将发送至 {RECORD_EMAIL}</span>
                 </div>
-                {error ? (
+                <div className="record-channel-pill">
+                  <Mail size={12} aria-hidden="true" />
+                  {hasMailKey ? '发送通道：Web3Forms（快速直达）' : '发送通道：FormSubmit（默认，首次需激活）'}
+                </div>
+
+                {sending ? (
+                  <p className="record-sending-hint" role="status">
+                    <LoaderCircle size={14} className="spin" aria-hidden="true" />
+                    {hasMailKey
+                      ? '正在通过 Web3Forms 发送，请稍候…'
+                      : '正在通过 FormSubmit 发送，默认通道可能需要 10–60 秒，请勿关闭页面或重复点击…'}
+                  </p>
+                ) : null}
+
+                {activationNeeded ? (
+                  <div className="record-activation" role="alert">
+                    <strong>还差一步：激活收件邮箱（只需一次）</strong>
+                    <ol>
+                      <li>
+                        打开 <b>{RECORD_EMAIL}</b> 收件箱（也要看垃圾邮件 / 订阅邮件）
+                      </li>
+                      <li>找到 FormSubmit 发来的「Action Required: Activate FormSubmit」邮件</li>
+                      <li>点击邮件里的「ACTIVATE FORM」按钮完成激活</li>
+                      <li>回到这里点下面的「我已激活，重新发送」</li>
+                    </ol>
+                    <div className="record-activation__actions">
+                      <a className="record-mailto" href={MAIL163_URL} target="_blank" rel="noreferrer">
+                        <Mail size={14} aria-hidden="true" /> 打开 163 邮箱查收
+                      </a>
+                      <button
+                        type="button"
+                        className="record-copy record-copy--accent"
+                        onClick={submitRecord}
+                        disabled={sending}
+                      >
+                        <RefreshCw size={13} aria-hidden="true" /> 我已激活，重新发送
+                      </button>
+                    </div>
+                    <button type="button" className="record-copy" onClick={handleOpen163}>
+                      复制内容并打开 163 邮箱手动发送
+                    </button>
+                  </div>
+                ) : error ? (
                   <p className="record-error" role="alert">
                     <AlertCircle size={15} aria-hidden="true" />
                     {error}
                   </p>
                 ) : null}
-                {mailto ? (
+
+                {mailto && !sent ? (
                   <div className="record-fallback">
                     <a className="record-mailto" href={mailto}>
                       <Mail size={15} aria-hidden="true" />
                       用邮箱客户端发送到 {RECORD_EMAIL}
                     </a>
-                    <button type="button" className="record-copy" onClick={handleCopy}>
-                      复制邮箱地址
-                    </button>
+                    <div className="record-fallback__row">
+                      <button type="button" className="record-copy" onClick={handleOpen163}>
+                        复制内容并打开 163 邮箱
+                      </button>
+                      <button type="button" className="record-copy" onClick={handleCopy}>
+                        {copied ? '已复制邮箱地址' : '复制邮箱地址'}
+                      </button>
+                    </div>
+                    {!hasMailKey ? (
+                      <p className="record-fallback__tip">
+                        提示：在记录页「邮件通道设置」中保存 Web3Forms Access Key 后，可直接快速寄到邮箱。
+                      </p>
+                    ) : null}
                   </div>
                 ) : null}
+
                 <div className="record-form__actions">
                   <button type="button" className="record-ghost" onClick={closeSheet} disabled={sending}>
                     取消

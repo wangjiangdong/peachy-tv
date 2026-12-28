@@ -129,8 +129,9 @@ test.describe('桃气 TV 入口选择与游戏 / 记录', () => {
     await sheet.locator('.record-primary', { hasText: '完成' }).click();
     await expect(page.locator('.record-sheet')).toHaveCount(0);
     await expect(page.locator('.record-history__item')).toContainText('今天吃到了超好吃的草莓蛋糕');
-    expect(payload['记录内容']).toBe('今天吃到了超好吃的草莓蛋糕');
-    expect(payload['心情角色']).toContain('天使娘');
+    expect(payload.message).toBe('今天吃到了超好吃的草莓蛋糕');
+    expect(payload.name).toContain('天使娘');
+    expect(payload.role).toBe('天使娘');
 
     // 恶魔娘 + 发送失败时提供 mailto 兜底
     await page.unroute('**/formsubmit.co/**');
@@ -144,5 +145,87 @@ test.describe('桃气 TV 入口选择与游戏 / 记录', () => {
     const mailto = demonSheet.locator('.record-mailto');
     await expect(mailto).toBeVisible();
     expect(await mailto.getAttribute('href')).toContain('mailto:15736514172@163.com');
+  });
+
+  test('记录页：未激活时给出激活引导，重新发送后成功', async ({ page }) => {
+    let calls = 0;
+    await page.route('**/formsubmit.co/**', async (route) => {
+      calls += 1;
+      if (calls === 1) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: 'false',
+            message: "This form needs Activation. We've sent you an email containing an 'Activate Form' link.",
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: 'true', message: 'ok' }),
+      });
+    });
+    await page.goto('/');
+    await page.locator('.entry-choice--record').click();
+    await expect(page.locator('.record-channel')).toHaveAttribute('data-channel', 'formsubmit');
+    await page.locator('.record-card--angel .record-write-btn').click();
+    const sheet = page.locator('.record-sheet');
+    await sheet.locator('#record-input').fill('今天心情很好');
+    await sheet.locator('.record-primary', { hasText: '发送' }).click();
+
+    const activation = sheet.locator('.record-activation');
+    await expect(activation).toBeVisible();
+    await expect(activation).toContainText('ACTIVATE FORM');
+    await expect(activation).toContainText('15736514172@163.com');
+    await expect(activation.locator('a', { hasText: '打开 163 邮箱' })).toHaveAttribute(
+      'href',
+      'https://mail.163.com/',
+    );
+
+    await activation.locator('.record-copy--accent').click();
+    await expect(sheet.locator('.record-sent')).toContainText('已经寄出去啦');
+    expect(calls).toBe(2);
+  });
+
+  test('记录页：配置 Web3Forms Access Key 后走快速直邮通道', async ({ page }) => {
+    let payload = null;
+    let formsubmitCalls = 0;
+    await page.route('**/api.web3forms.com/**', async (route) => {
+      payload = route.request().postDataJSON();
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, message: 'Email sent successfully!' }),
+      });
+    });
+    await page.route('**/formsubmit.co/**', async (route) => {
+      formsubmitCalls += 1;
+      await route.abort();
+    });
+    await page.goto('/');
+    await page.locator('.entry-choice--record').click();
+
+    await page.locator('.record-channel__toggle').click();
+    const keyInput = page.locator('#record-mail-key');
+    await expect(keyInput).toBeVisible();
+    await keyInput.fill('test-access-key-123');
+    await page.locator('.record-channel__form .record-primary').click();
+    await expect(page.locator('.record-channel')).toHaveAttribute('data-channel', 'web3forms');
+    await expect(page.locator('.record-channel__status')).toContainText('Web3Forms');
+
+    await page.locator('.record-card--demon .record-write-btn').click();
+    const sheet = page.locator('.record-sheet');
+    await expect(sheet.locator('.record-channel-pill')).toContainText('Web3Forms');
+    await sheet.locator('#record-input').fill('今天排队太久啦');
+    await sheet.locator('.record-primary', { hasText: '发送' }).click();
+    await expect(sheet.locator('.record-sent')).toContainText('已经寄出去啦');
+    expect(payload).not.toBeNull();
+    expect(payload.access_key).toBe('test-access-key-123');
+    expect(payload.message).toBe('今天排队太久啦');
+    expect(payload.name).toContain('恶魔娘');
+    expect(formsubmitCalls).toBe(0);
   });
 });

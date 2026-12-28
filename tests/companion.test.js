@@ -25,13 +25,18 @@ import {
   pickSystemVoice,
 } from '../src/lib/voice';
 import {
+  ACTIVATION_GUIDE,
   RECORD_EMAIL,
   RECORD_ENDPOINT,
   RECORD_TARGETS,
+  WEB3FORMS_ENDPOINT,
   buildMailtoLink,
   buildRecordPayload,
+  buildRecordText,
+  buildWeb3FormsPayload,
   getRecordTarget,
   sendRecordEmail,
+  sendViaWeb3Forms,
 } from '../src/lib/records';
 
 describe('桃气小伴：换装素材', () => {
@@ -188,12 +193,32 @@ describe('记录页：邮件发送', () => {
       content: ' 今天有点不开心 ',
       time: new Date('2026-12-28T08:00:00'),
     });
-    expect(payload['心情角色']).toContain('恶魔娘');
-    expect(payload['记录内容']).toBe('今天有点不开心');
+    expect(payload.name).toContain('恶魔娘');
+    expect(payload.role).toBe('恶魔娘');
+    expect(payload.mood).toBe(RECORD_TARGETS.demon.mood);
+    expect(payload.message).toBe('今天有点不开心');
     expect(payload._subject).toContain('恶魔娘');
     const mailto = buildMailtoLink({ target: 'angel', content: '开心' });
     expect(mailto.startsWith(`mailto:${RECORD_EMAIL}`)).toBe(true);
     expect(decodeURIComponent(mailto)).toContain('开心');
+    const text = buildRecordText({ target: 'angel', content: '开心' });
+    expect(text).toContain(RECORD_EMAIL);
+    expect(text).toContain('开心');
+  });
+
+  it('构造 Web3Forms 提交数据', () => {
+    const payload = buildWeb3FormsPayload({
+      target: 'angel',
+      content: ' 今天很开心 ',
+      accessKey: ' key-123 ',
+      time: new Date('2026-12-28T08:00:00'),
+    });
+    expect(payload.access_key).toBe('key-123');
+    expect(payload.subject).toContain('天使娘');
+    expect(payload.from_name).toContain('桃气 TV');
+    expect(payload.name).toContain('天使娘');
+    expect(payload.message).toBe('今天很开心');
+    expect(payload.botcheck).toBe('');
   });
 
   it('空内容不发送', async () => {
@@ -210,7 +235,40 @@ describe('记录页：邮件发送', () => {
     expect(called).toBe(false);
   });
 
-  it('发送成功与失败时返回对应结果', async () => {
+  it('配置 Access Key 后优先走 Web3Forms 通道', async () => {
+    const calls = [];
+    const ok = await sendRecordEmail({
+      target: 'angel',
+      content: '今天很开心',
+      accessKey: 'abcd-key',
+      fetchImpl: async (url, init) => {
+        calls.push({ url, init });
+        return { ok: true, status: 200, json: async () => ({ success: true, message: 'Email sent successfully!' }) };
+      },
+    });
+    expect(ok.ok).toBe(true);
+    expect(ok.channel).toBe('web3forms');
+    expect(calls[0].url).toBe(WEB3FORMS_ENDPOINT);
+    const body = JSON.parse(calls[0].init.body);
+    expect(body.access_key).toBe('abcd-key');
+    expect(body.name).toContain('天使娘');
+    expect(body.message).toBe('今天很开心');
+
+    const failed = await sendViaWeb3Forms({
+      target: 'angel',
+      content: '今天很开心',
+      accessKey: 'bad-key',
+      fetchImpl: async () => ({
+        ok: false,
+        status: 200,
+        json: async () => ({ success: false, message: 'Invalid access key. Please check the access key.' }),
+      }),
+    });
+    expect(failed.ok).toBe(false);
+    expect(failed.error).toContain('Access Key');
+  });
+
+  it('默认 FormSubmit 通道：成功、需要激活与失败时的提示', async () => {
     const calls = [];
     const ok = await sendRecordEmail({
       target: 'angel',
@@ -221,11 +279,29 @@ describe('记录页：邮件发送', () => {
       },
     });
     expect(ok.ok).toBe(true);
+    expect(ok.channel).toBe('formsubmit');
     expect(calls[0].url).toBe(RECORD_ENDPOINT);
     expect(calls[0].init.method).toBe('POST');
     const body = JSON.parse(calls[0].init.body);
-    expect(body['心情角色']).toContain('天使娘');
-    expect(body['记录内容']).toBe('今天很开心');
+    expect(body.name).toContain('天使娘');
+    expect(body.message).toBe('今天很开心');
+
+    const needActivation = await sendRecordEmail({
+      target: 'demon',
+      content: '有点生气',
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: 'false',
+          message: "This form needs Activation. We've sent you an email containing an 'Activate Form' link.",
+        }),
+      }),
+    });
+    expect(needActivation.ok).toBe(false);
+    expect(needActivation.activationRequired).toBe(true);
+    expect(needActivation.error).toBe(ACTIVATION_GUIDE);
+    expect(needActivation.error).toContain('15736514172@163.com');
 
     const rejected = await sendRecordEmail({
       target: 'demon',
@@ -244,5 +320,17 @@ describe('记录页：邮件发送', () => {
     });
     expect(offline.ok).toBe(false);
     expect(offline.error).toContain('网络');
+
+    const timeout = await sendRecordEmail({
+      target: 'demon',
+      content: '有点生气',
+      fetchImpl: async () => {
+        const error = new Error('timeout');
+        error.name = 'TimeoutError';
+        throw error;
+      },
+    });
+    expect(timeout.ok).toBe(false);
+    expect(timeout.error).toContain('超时');
   });
 });
