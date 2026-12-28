@@ -51,13 +51,25 @@ const SOURCE_DEFINITIONS = [
 // 已知包含成人内容的站点直接排除
 const EXCLUDED_SOURCE_NAMES = new Set(['森林资源', '奥斯卡资源网', '丝袜资源']);
 
-const MAX_SOURCES = 8;
+// 额外配置中的动漫 / 成人站点不参与探测（即使进入也会因没有电视剧分类被跳过）
+const SKIPPED_SOURCE_NAME_RE = /动漫|动画|漫画|伦理|情色|色情|写真|福利|擦边|成人|丝袜|探花/;
+
+// 用户指定的聚合配置：包含大量公开采集接口地址，只取其中的电视剧内容
+const ZY_CONFIG_URLS = [
+  'https://raw.iqiq.io/2hacc/Video/main/zy.json',
+  'https://raw.githubusercontent.com/2hacc/Video/main/zy.json',
+  'https://cdn.jsdelivr.net/gh/2hacc/Video@main/zy.json',
+  'https://api.github.com/repos/2hacc/Video/contents/zy.json?ref=main',
+];
+
+const MAX_SOURCES = 20;
 const MAX_REGION_SHOWS = 100;
 const MAX_CATALOG_SHOWS = 900;
 const MAX_EPISODES = 120;
 const MAX_SYNOPSIS = 220;
 const REGION_PAGE_SIZE = 20;
 const OTHER_PAGE_SIZE = 15;
+const PROBE_CONCURRENCY = 16;
 
 // 非电视剧分类（电影/综艺/动漫/短剧/成人等）一律不采集
 const BLOCKED_CLASS_RE =
@@ -87,6 +99,94 @@ function expandUrls(def) {
   return urls;
 }
 
+function normalizeApiKey(raw) {
+  try {
+    const url = new URL(String(raw || '').trim());
+    return `${url.hostname.replace(/^www\./i, '').toLowerCase()}${url.pathname.replace(/\/+$/, '').toLowerCase()}`;
+  } catch {
+    return '';
+  }
+}
+
+// 把配置中的接口地址（多为 /at/xml 输出格式）转换为可直接返回 JSON 的苹果 CMS 地址
+function toJsonApiUrls(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value || !/^https?:\/\//i.test(value)) return [];
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return [];
+  }
+  if (!url.hostname || url.hostname.endsWith('.')) return [];
+  const originalPath = url.pathname;
+  const jsonPath = originalPath.replace(/\/at\/(xml|json)\/?$/i, '/');
+  if (!/(\.php|\/vod|\/api\/|\/inc\/|\/provide\/)/i.test(jsonPath)) return [];
+  url.search = '';
+  url.hash = '';
+  const candidates = [];
+  const push = (pathname) => {
+    const copy = new URL(url.toString());
+    copy.pathname = pathname;
+    const text = copy.toString();
+    if (!candidates.includes(text)) candidates.push(text);
+  };
+  push(jsonPath);
+  // 少数接口直接以 /xml 结尾，尝试对应的 /json 与无后缀 JSON 路由
+  if (/\/xml\/?$/i.test(jsonPath) && jsonPath === originalPath) {
+    push(jsonPath.replace(/\/xml\/?$/i, '/json'));
+    push(jsonPath.replace(/\/xml\/?$/i, '/'));
+  }
+  return candidates;
+}
+
+async function fetchZyConfig() {
+  for (const url of ZY_CONFIG_URLS) {
+    try {
+      const payload = await requestJson(url, {
+        timeoutMs: 10000,
+        attempts: 1,
+        headers: { Accept: 'application/vnd.github.raw+json, application/json, text/plain, */*' },
+      });
+      const sites = payload?.sites?.data;
+      if (Array.isArray(sites) && sites.length > 0) {
+        console.log(`[fetch-feed] 已读取聚合配置 ${url}（${sites.length} 个站点）`);
+        return sites;
+      }
+    } catch (error) {
+      console.warn(`[fetch-feed] 聚合配置 ${url} 读取失败：${error?.cause?.code || error?.message || error}`);
+    }
+  }
+  return [];
+}
+
+function buildExtraDefinitions(sites, existingDefs) {
+  const names = new Set(existingDefs.map((def) => def.name));
+  const keys = new Set();
+  existingDefs.forEach((def) => {
+    expandUrls(def).forEach((url) => {
+      const key = normalizeApiKey(url.replace(/\/at\/(xml|json)\/?$/i, '/'));
+      if (key) keys.add(key);
+    });
+  });
+  const defs = [];
+  sites.forEach((site, index) => {
+    if (!site || site.isActive === false) return;
+    if (site.type != null && Number(site.type) !== 1) return;
+    const name = String(site.name ?? site.key ?? '').trim();
+    if (!name || names.has(name)) return;
+    if (EXCLUDED_SOURCE_NAMES.has(name) || SKIPPED_SOURCE_NAME_RE.test(name)) return;
+    const urls = toJsonApiUrls(site.api);
+    if (urls.length === 0) return;
+    const key = normalizeApiKey(urls[0]);
+    if (!key || keys.has(key)) return;
+    keys.add(key);
+    names.add(name);
+    defs.push({ id: `zy${index + 1}`, name, urls, group: site.group || '' });
+  });
+  return defs;
+}
+
 function buildQuery(base, params) {
   const url = new URL(base);
   Object.entries(params).forEach(([key, value]) => {
@@ -95,7 +195,7 @@ function buildQuery(base, params) {
   return url.toString();
 }
 
-async function requestJson(url, { timeoutMs = 8000, attempts = 1 } = {}) {
+async function requestJson(url, { timeoutMs = 8000, attempts = 1, headers = {} } = {}) {
   let lastError = null;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
@@ -103,6 +203,7 @@ async function requestJson(url, { timeoutMs = 8000, attempts = 1 } = {}) {
         headers: {
           Accept: 'application/json, text/plain, */*',
           'User-Agent': 'Mozilla/5.0 (peachy-tv feed builder)',
+          ...headers,
         },
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -316,10 +417,19 @@ async function collectFromSource(def, probed) {
 
 async function main() {
   const existing = fs.existsSync(OUTPUT_FILE) ? fs.readFileSync(OUTPUT_FILE, 'utf8') : '';
-  const definitions = SOURCE_DEFINITIONS.filter((def) => !EXCLUDED_SOURCE_NAMES.has(def.name));
-  console.log(`[fetch-feed] 开始探测 ${definitions.length} 个电视剧接口…`);
+  const baseDefinitions = SOURCE_DEFINITIONS.filter((def) => !EXCLUDED_SOURCE_NAMES.has(def.name));
+  const zySites = await fetchZyConfig();
+  const extraDefinitions = buildExtraDefinitions(zySites, baseDefinitions);
+  const definitions = [...baseDefinitions, ...extraDefinitions];
+  console.log(
+    `[fetch-feed] 开始探测 ${definitions.length} 个电视剧接口（内置 ${baseDefinitions.length} 个 + 聚合配置 ${extraDefinitions.length} 个）…`,
+  );
 
-  const probes = await runPool(definitions, async (def) => ({ def, result: await probeSource(def) }), 10);
+  const probes = await runPool(
+    definitions,
+    async (def) => ({ def, result: await probeSource(def) }),
+    PROBE_CONCURRENCY,
+  );
   const healthy = probes.filter((entry) => entry.result.ok);
   probes
     .filter((entry) => !entry.result.ok)
@@ -340,7 +450,7 @@ async function main() {
   const collected = await runPool(
     selected,
     (entry) => collectFromSource(entry.def, entry.result),
-    Math.min(6, selected.length),
+    Math.min(8, selected.length),
   );
 
   const regions = { kr: [], cn: [], jp: [] };
