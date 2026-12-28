@@ -296,11 +296,30 @@ function trimText(value, max) {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
+function chineseNumberToArabic(text) {
+  const digits = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  if (text === '十') return 10;
+  if (!text.includes('十')) return digits[text] ?? 0;
+  const [tens, ones] = text.split('十');
+  const tensValue = tens ? digits[tens] ?? 0 : 1;
+  const onesValue = ones ? digits[ones] ?? 0 : 0;
+  return tensValue * 10 + onesValue;
+}
+
 function normalizeTitle(title) {
-  return String(title ?? '')
+  let text = String(title ?? '')
     .replace(/\s+/g, '')
     .replace(/[：:·\-—]/g, '')
     .toLowerCase();
+  // 统一「第二季」与「第2季」的写法
+  text = text.replace(/第([一二三四五六七八九十]+)季/g, (match, num) => {
+    const value = chineseNumberToArabic(num);
+    return value > 0 ? `第${value}季` : match;
+  });
+  // 去掉标题末尾的年份后缀（如「爱情来了2026」与「爱情来了」视为同一部剧）
+  const withoutYear = text.replace(/(?:19|20)\d{2}$/, '');
+  if (withoutYear) text = withoutYear;
+  return text;
 }
 
 function upgradeToHttps(url) {
