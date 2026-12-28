@@ -8,8 +8,13 @@ test.use({
 });
 
 test.describe('桃气 TV 笔记本宽屏布局', () => {
-  test('首页宽屏：头部单行、五列网格与悬浮导航', async ({ page }) => {
+  async function openVideo(page) {
     await page.goto('/');
+    await page.locator('.entry-choice--video').click();
+  }
+
+  test('首页宽屏：头部单行、五列网格与悬浮导航', async ({ page }) => {
+    await openVideo(page);
     await page.locator('.home-header').waitFor();
     await expect(page.locator('.hero-card')).toHaveCount(3);
 
@@ -48,7 +53,7 @@ test.describe('桃气 TV 笔记本宽屏布局', () => {
   });
 
   test('宽屏下详情、搜索为居中对话框，用户页为双列', async ({ page }) => {
-    await page.goto('/');
+    await openVideo(page);
 
     await page.locator('.section[aria-label="本周心动榜"] .show-card').first().click();
     const detail = page.locator('.detail-overlay');

@@ -69,6 +69,8 @@ export const STORAGE_KEYS = {
   favorites: 'peachy.v1.favorites',
   progress: 'peachy.v1.progress',
   sources: 'peachy.v1.sources',
+  game: 'peachy.v1.game',
+  records: 'peachy.v1.records',
 };
 
 function clamp01(n) {

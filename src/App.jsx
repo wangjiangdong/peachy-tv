@@ -7,6 +7,9 @@ import SearchOverlay from './components/SearchOverlay';
 import Detail from './components/Detail';
 import Player from './components/Player';
 import SourceSheet from './components/SourceSheet';
+import EntryScreen from './components/EntryScreen';
+import GameApp from './components/game/GameApp';
+import RecordApp from './components/game/RecordApp';
 import { usePersistentState } from './hooks/usePersistentState';
 import {
   BUILTIN_SHOWS,
@@ -44,6 +47,7 @@ function sanitizeSources(value) {
 }
 
 export default function App() {
+  const [screen, setScreen] = useState('entry');
   const [tab, setTab] = useState('home');
   const [homeRegion, setHomeRegion] = useState('kr');
   // 每次打开或刷新页面都会生成新的随机种子，首页的精选与推荐顺序随之变化
@@ -410,6 +414,45 @@ export default function App() {
     showToast('已恢复默认外观');
   }, [setSettings, showToast]);
 
+  const handleBackToEntry = useCallback(() => {
+    setSearchOpen(false);
+    setDetailId(null);
+    setPlayer(null);
+    setSourceSheetOpen(false);
+    setScreen('entry');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const rootProps = {
+    'data-mode': settings.mode,
+    'data-pattern': settings.pattern,
+    style: theme.style,
+  };
+
+  if (screen === 'entry') {
+    return (
+      <div className="app app--entry" {...rootProps}>
+        <EntryScreen onSelect={setScreen} />
+      </div>
+    );
+  }
+
+  if (screen === 'game') {
+    return (
+      <div className="app app--immersive" {...rootProps}>
+        <GameApp onBack={handleBackToEntry} />
+      </div>
+    );
+  }
+
+  if (screen === 'record') {
+    return (
+      <div className="app app--immersive" {...rootProps}>
+        <RecordApp onBack={handleBackToEntry} />
+      </div>
+    );
+  }
+
   if (liveFeed.status === 'loading') {
     return (
       <div className="app app--boot" data-mode={settings.mode} data-pattern={settings.pattern} style={theme.style}>
@@ -470,6 +513,7 @@ export default function App() {
             onAddSource={handleOpenSourceSheet}
             onClearHistory={handleClearHistory}
             onResetAppearance={handleResetAppearance}
+            onBackToEntry={handleBackToEntry}
             liveInfo={{
               ready: liveReady,
               count: liveFeed.feed?.catalog?.length ?? 0,

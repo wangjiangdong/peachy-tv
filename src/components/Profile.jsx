@@ -1,4 +1,5 @@
 import {
+  ArrowLeft,
   Check,
   Clapperboard,
   Database,
@@ -78,6 +79,7 @@ export default function Profile({
   onAddSource,
   onClearHistory,
   onResetAppearance,
+  onBackToEntry,
   liveInfo,
 }) {
   const settings = sanitizeSettings(rawSettings);
@@ -106,6 +108,13 @@ export default function Profile({
         <h1>用户</h1>
         <p>把喜欢的剧和顺眼的颜色，都调成自己的样子。</p>
       </header>
+
+      {onBackToEntry ? (
+        <button type="button" className="profile-entry-btn" onClick={onBackToEntry}>
+          <ArrowLeft size={14} aria-hidden="true" />
+          返回入口选择（视频 / 游戏 / 记录）
+        </button>
+      ) : null}
 
       <section className="profile-card" aria-label="个人概览">
         <div className="profile-card__main">

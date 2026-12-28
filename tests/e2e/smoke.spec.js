@@ -7,6 +7,11 @@ const LIVE_FEED = JSON.parse(
 );
 const LIVE_TITLES = new Set(LIVE_FEED.catalog.map((show) => show.title));
 
+async function openVideo(page) {
+  await page.goto('/');
+  await page.locator('.entry-choice--video').click();
+}
+
 test.describe('桃气 TV 移动端冒烟测试', () => {
   // 这组用例验证离线兜底的演示片库：拦截默认片源快照，强制回退到本地示例视频
   test.beforeEach(async ({ page }) => {
@@ -14,7 +19,7 @@ test.describe('桃气 TV 移动端冒烟测试', () => {
   });
 
   test('首页：底部分区、三地区标签与下滑自动加载', async ({ page }) => {
-    await page.goto('/');
+    await openVideo(page);
 
     await expect(page.locator('.nav-item')).toHaveText(['首页', '分类', '用户']);
     await expect(page.locator('.region-tab')).toHaveText(['韩国剧', '中国剧', '日本剧']);
@@ -50,7 +55,7 @@ test.describe('桃气 TV 移动端冒烟测试', () => {
   });
 
   test('分类：地区 × 题材筛选、展开全部与清除', async ({ page }) => {
-    await page.goto('/');
+    await openVideo(page);
     await page.locator('.nav-item', { hasText: '分类' }).click();
 
     await expect(page.locator('.category-page')).toBeVisible();
@@ -80,7 +85,7 @@ test.describe('桃气 TV 移动端冒烟测试', () => {
   });
 
   test('刷新页面或点击换一批会展示不同的电视剧', async ({ page }) => {
-    await page.goto('/');
+    await openVideo(page);
     const snapshot = async () =>
       [
         ...(await page.locator('.hero-card__title').allInnerTexts()),
@@ -96,11 +101,12 @@ test.describe('桃气 TV 移动端冒烟测试', () => {
     const shuffled = await snapshot();
 
     await page.reload({ waitUntil: 'networkidle' });
+    await page.locator('.entry-choice--video').click();
     await expect.poll(snapshot).not.toBe(shuffled);
   });
 
   test('点击某部剧会播放它对应的视频', async ({ page }) => {
-    await page.goto('/');
+    await openVideo(page);
     const firstCard = page.locator('.section--feed .show-card').first();
     const title = (await firstCard.locator('.show-card__title').innerText()).trim();
     await firstCard.click();
@@ -121,7 +127,7 @@ test.describe('桃气 TV 移动端冒烟测试', () => {
   });
 
   test('搜索、详情与播放器：本地短片可播放并切换控制栏', async ({ page }) => {
-    await page.goto('/');
+    await openVideo(page);
     await page.locator('.home-top .icon-btn--glass').click();
     await expect(page.locator('.search-overlay')).toBeVisible();
 
@@ -165,7 +171,7 @@ test.describe('桃气 TV 移动端冒烟测试', () => {
   });
 
   test('用户：外观设置持久化与数据源添加校验', async ({ page }) => {
-    await page.goto('/');
+    await openVideo(page);
     await page.locator('.nav-item', { hasText: '用户' }).click();
 
     await page.locator('.segmented[aria-label="外观模式"] .segmented__item', { hasText: '夜览' }).click();
@@ -177,6 +183,7 @@ test.describe('桃气 TV 移动端冒烟测试', () => {
 
     await page.reload();
     await page.waitForSelector('.app');
+    await page.locator('.entry-choice--video').click();
     await expect(page.locator('.app')).toHaveAttribute('data-mode', 'dark');
     await page.locator('.nav-item', { hasText: '用户' }).click();
     await expect(page.locator('.panel[aria-label="外观与配色"] .panel-head__text')).toContainText(
@@ -215,7 +222,7 @@ test.describe('桃气 TV 默认片源（多源电视剧聚合）', () => {
   const SOURCE_PATTERN = new RegExp(SOURCE_NAMES.join('|'));
 
   test('首页展示接口真实电视剧，详情与播放器使用接口选集', async ({ page }) => {
-    await page.goto('/');
+    await openVideo(page);
     await expect(page.locator('.hero-card')).toHaveCount(3);
 
     const heroTitles = await page.locator('.hero-card__title').allInnerTexts();
@@ -246,7 +253,7 @@ test.describe('桃气 TV 默认片源（多源电视剧聚合）', () => {
   });
 
   test('默认片源的首页换一批与刷新都会展示不同电视剧', async ({ page }) => {
-    await page.goto('/');
+    await openVideo(page);
     await expect(page.locator('.hero-card')).toHaveCount(3);
     const snapshot = async () =>
       [
@@ -261,12 +268,13 @@ test.describe('桃气 TV 默认片源（多源电视剧聚合）', () => {
     const shuffled = await snapshot();
 
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('.entry-choice--video').click();
     await expect(page.locator('.hero-card')).toHaveCount(3);
     await expect.poll(snapshot).not.toBe(shuffled);
   });
 
   test('用户页数据源面板显示默认多源片源与数量', async ({ page }) => {
-    await page.goto('/');
+    await openVideo(page);
     await page.locator('.nav-item', { hasText: '用户' }).click();
     const builtinRow = page.locator('.panel[aria-label="数据源管理"] .source-row').first();
     await expect(builtinRow).toContainText(LIVE_FEED.source);
