@@ -78,7 +78,9 @@ function expandUrls(def) {
   def.urls.forEach((raw) => {
     const url = String(raw || '').trim();
     if (!url) return;
-    [url, url.startsWith('http://') ? url.replace('http://', 'https://') : ''].forEach((candidate) => {
+    // 优先尝试 https，失败后再回退到原始 http 地址
+    const candidates = url.startsWith('http://') ? [url.replace('http://', 'https://'), url] : [url];
+    candidates.forEach((candidate) => {
       if (candidate && !urls.includes(candidate)) urls.push(candidate);
     });
   });
@@ -362,9 +364,10 @@ async function main() {
         const titleKey = normalizeTitle(show.title);
         if (!titleKey || regionTitleSets[key].has(titleKey)) return;
         if (regions[key].length >= MAX_REGION_SHOWS) return;
+        // 只有真正进入总片库的剧集才加入地区列表，保证地区列表始终是片库的子集
+        if (!pushCatalog(show)) return;
         regionTitleSets[key].add(titleKey);
         regions[key].push(show);
-        pushCatalog(show);
         contributed += 1;
       });
     });

@@ -32,7 +32,7 @@ describe('默认片源接口快照', () => {
   it('快照聚合了多个电视剧接口并包含三个地区与完整片库', () => {
     expect(typeof RAW_FEED.source).toBe('string');
     expect(RAW_FEED.source.length).toBeGreaterThan(0);
-    expect(RAW_FEED.api).toMatch(/^https:\/\//);
+    expect(RAW_FEED.api).toMatch(/^https?:\/\//);
     expect(Array.isArray(RAW_FEED.sources)).toBe(true);
     expect(RAW_FEED.sources.length).toBeGreaterThan(0);
     RAW_FEED.sources.forEach((source) => {
