@@ -1,0 +1,34 @@
+{
+  "list": [
+    {
+      "id": "demo-breeze",
+      "title": "海风经过的夏天",
+      "subtitle": "A BREEZE IN SUMMER",
+      "region": "韩国",
+      "tags": ["爱情片", "剧情片"],
+      "moods": ["清新", "治愈", "海边"],
+      "year": 2026,
+      "rating": 8.8,
+      "synopsis": "独立乐队的主唱在海边小镇遇见了来写生的插画师。一个害怕告别，一个习惯停留，他们用一个夏天学会把喜欢说出口。",
+      "episodes": [
+        { "name": "第1集", "url": "videos/flower.mp4" },
+        { "name": "第2集", "url": "videos/friday.mp4" }
+      ]
+    },
+    {
+      "id": "demo-bistro",
+      "title": "小城食光",
+      "subtitle": "TASTE OF HOME",
+      "region": "中国",
+      "tags": ["剧情片", "喜剧片"],
+      "moods": ["美食", "烟火气", "温情"],
+      "year": 2025,
+      "rating": 9.0,
+      "synopsis": "辞职回乡的米其林厨师接手了父亲的老面馆，和街坊邻居一起，把一间不起眼的小店开成了整座小城最热闹的地方。",
+      "episodes": [
+        { "name": "第1集", "url": "videos/friday.mp4" },
+        { "name": "第2集", "url": "videos/flower.mp4" }
+      ]
+    }
+  ]
+}

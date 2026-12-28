@@ -1,0 +1,202 @@
+# 桃气 TV
+
+淡粉与淡蓝配色的移动端追剧视频播放器（PWA）。内置 87 部虚构演示剧与 10 段本地示例短片，提供韩国剧 / 中国剧 / 日本剧三个剧场、分类筛选、搜索、追剧进度记忆、自定义视频播放器、主题配色与自定义数据源；每次刷新页面都会换一批不同的推荐剧集，并可部署到 GitHub Pages 供笔记本与手机同时访问。
+
+## 功能一览（对照需求）
+
+1. **视频播放器与三大剧场**
+   - 首页分为「韩国剧 / 中国剧 / 日本剧」三个剧场，默认展示韩国剧。
+   - 内置 10 段本地示例短片（随仓库一起部署到 GitHub Pages），每部剧按剧集 ID 固定对应其中一段视频，点击任意剧集即播放它对应的短片，切换集数时在短片池中依次轮换。
+   - 自建播放器：HLS（懒加载 hls.js）与 MP4 播放、播放 / 暂停、前进后退 10 秒、进度条与缓冲显示、静音、倍速、画中画、全屏、横向选集、自动连播下一集、播放结束与失败重试覆盖层、控制栏 3.2 秒自动隐藏、键盘快捷键（空格 / ← / → / M / F / Esc）。
+   - 播放进度每 3.5 秒及暂停、切集、退出时保存，首页出现「继续观看」，详情页按钮变为「继续观看 · 第 N 集」。
+2. **淡粉 × 淡蓝配色**
+   - 默认主题「樱粉雾蓝」：`#FF8FAE` × `#7FB1FF`，所有前景 / 背景组合均通过 WCAG AA 对比度校验。
+   - 另有 5 套预设（蜜桃奶油、薄荷海盐、香芋晚霞、海盐苏打、莓果奶昔）、自定义双色、浅色 / 夜览、3 档圆角、3 种背景纹理。
+3. **流式布局与横向滚动**
+   - 顶部精选轮播、本周心动榜、继续观看、我的片源、选集列表、分类筛选 chips 均支持横向滑动；卡片流式网格自适应屏幕宽度。
+4. **底部分区按钮**
+   - 底部固定「首页 / 分类 / 用户」三个入口，采用半透明淡色毛玻璃与低对比图标，不抢内容。
+5. **首页以韩国偶像剧为主，下滑自动加载，每次刷新都不一样**
+   - 默认韩国剧：首屏 6 部，滚动到列表底部自动追加下一批（韩剧每批 6 部、其他剧场每批 4 部），带骨架屏与加载提示，全部加载完后展示结束卡片。
+   - 每次刷新页面都会生成新的随机种子，精选轮播、推荐列表与榜单会重新洗牌，出现不同的电视剧；右上角「换一批」按钮（刷新图标）也可以随时手动换一批。
+   - 支持「换一批」刷新榜单、切换中国剧 / 日本剧剧场。
+6. **分类页面**
+   - 19 个题材分类：动作片、喜剧片、爱情片、科幻片、恐怖片、惊悚片、犯罪片、战争片、剧情片、悬疑片、古装片、历史片、武侠片、传记片、音乐片、动画片、纪录片、综艺片、儿童片。
+   - 17 个地区分类：国产剧、美剧、日剧、韩剧、泰剧、印度剧、越南剧、法国剧、英国剧、美国剧、德国剧、意大利剧、西班牙剧、俄罗斯剧、加拿大剧、澳大利亚剧、巴西剧。
+   - 共 36 个标签，覆盖需求清单中的全部 35 个分类（重复的「战争片」「泰剧」只保留一次，并补充「国产剧」）；每个分类至少有 2 部内容。
+   - 地区 × 题材交集筛选、展开全部 / 收起、结果计数、清除筛选、每页 12 部「加载更多」、无结果空状态。
+7. **用户页面**
+   - 个人概览（追剧 / 看过 / 启用片源数量）。
+   - 外观与配色：预设主题、自定义主色 / 辅色色盘、浅色 / 夜览、圆角风格、背景样式，修改后立即生效并持久化。
+   - 播放设置：自动连播下一集开关。
+   - 数据源管理：内置「桃气演示片库」+ 自定义片源，支持启用 / 停用、删除、重试、刷新全部、添加；新增内容同步出现在首页「来自我的片源」、分类与搜索。
+   - 清空观看记录、恢复默认外观。
+
+## 技术栈
+
+- [Vite 8](https://vite.dev) + [React 19](https://react.dev)
+- `lucide-react` 图标、`hls.js` 播放 HLS
+- Vitest（单元测试）、Playwright（手机与笔记本双端冒烟测试）
+- 手写 Service Worker + Web App Manifest（可安装 PWA，无 UI 框架依赖）
+
+## 两种形态：笔记本宽屏与手机
+
+同一套代码同时适配手机与笔记本：
+
+- **手机形态（< 900px）**：单列轮播、双列海报网格、底部胶囊导航；可安装为 PWA。
+- **笔记本形态（≥ 900px）**：首页头部单行排列（品牌 / 地区标签 / 搜索）、轮播两张并排、4～5 列海报网格、分类筛选自动换行、用户页双列面板；详情、搜索、数据源弹层变为居中对话框，播放器宽屏居中，底部导航变为悬浮胶囊。
+- **桌面软件（Windows）**：Electron 打包为便携版 `release/桃气TV-win32-x64/桃气TV.exe`，双击即用，无需安装 Node.js。菜单「视图」可在 **笔记本视图（Ctrl+1）** 与 **手机视图 390×844（Ctrl+2）** 之间一键切换；也可以用 `桃气TV.exe --phone` 直接以手机视图启动，在电脑上直接查看两种形态。
+- **手机访问**：把 `dist/` 部署到 GitHub Pages 等 HTTPS 静态站点后，用手机浏览器打开并「添加到主屏幕」；本地预览时运行 `npm run preview`，同一局域网手机访问 `http://<电脑IP>:4173`。
+
+## 快速开始
+
+需要 Node.js `^20.19.0 || >=22.12.0`。
+
+```bash
+npm install
+npm run dev      # 开发环境，默认 http://localhost:5173
+npm run build    # 生产构建到 dist/
+npm run preview  # 预览生产包，默认 http://localhost:4173（监听 0.0.0.0，可供手机访问）
+```
+
+开发服务器监听 `0.0.0.0`。界面在手机宽度（如 390×844）显示移动端布局，在笔记本宽度（≥ 900px）自动切换为宽屏布局。
+
+### 打包桌面软件（Windows）
+
+```bash
+npm run desktop       # 构建并以桌面窗口启动（开发调试用）
+npm run dist:desktop  # 构建并打包为 release/桃气TV-win32-x64/桃气TV.exe
+```
+
+打包产物为便携版文件夹 `release/桃气TV-win32-x64`，整个目录复制到其他 Windows 电脑即可运行；同目录下也会生成压缩包 `release/桃气TV-win32-x64.zip`，方便发送给他人。首次打包时若本地 `build/electron-cache/` 中没有对应的 Electron 运行时压缩包，会自动下载一次。
+
+## 部署到 GitHub Pages
+
+应用与全部视频资源都使用相对路径，构建产物（`dist/`）可以直接放在 GitHub Pages 的项目子路径下访问，例如 `https://<用户名>.github.io/peachy-tv/`。
+
+1. 在 GitHub 新建一个空仓库（不要勾选初始化 README / .gitignore）。
+2. 在本项目目录关联远程仓库并推送 `main` 分支：
+
+```bash
+git init
+git branch -M main
+git remote add origin git@github.com:<用户名>/<仓库名>.git
+git add .
+git commit -m "feat: 桃气 TV"
+git push -u origin main
+```
+
+3. 在仓库页面进入 **Settings → Pages → Build and deployment**，把 **Source** 选为 **GitHub Actions**。
+4. 推送后仓库里的 `.github/workflows/deploy.yml` 会自动执行 `npm ci && npm run build` 并把 `dist/` 发布到 Pages；在 **Actions** 中看到 `Deploy GitHub Pages` 成功即可访问 `https://<用户名>.github.io/<仓库名>/`。
+5. 手机浏览器打开该地址后，可在菜单里选择「添加到主屏幕」，以 PWA 形式安装。
+
+> 仓库体积：`public/videos/` 约 22 MB，已随源码纳入版本管理；`node_modules/`、`dist/`、`release/`、`build/electron-cache/` 已写入 `.gitignore`，不会被推送。本地打包用的 Electron 运行时缓存（约 158 MB）不会上传到 GitHub。
+
+## 测试
+
+```bash
+npm test          # Vitest：片库、视频映射与随机换剧、主题对比度、数据源解析、播放进度共 34 条
+npm run test:e2e  # Playwright：手机视口 6 条 + 笔记本 1440×900 宽屏 2 条
+```
+
+首次运行端到端测试前需安装浏览器：`npx playwright install chromium`。端到端测试覆盖：底部三个入口与下滑自动加载、分类筛选、刷新 / 换一批后展示不同剧情、点击剧集播放对应视频、搜索 → 详情 → 播放与继续观看、主题持久化与数据源添加校验，以及笔记本宽屏下的单行头部、五列网格、居中对话框与用户页双列布局。
+
+## 添加数据源
+
+在「用户 → 数据源 → 添加」中填入名称与地址，支持三种类型：
+
+| 类型 | 地址示例 | 说明 |
+| --- | --- | --- |
+| 苹果 CMS V10 接口 | `https://example.com/api.php/provide/vod/` | 自动补齐 `ac=videolist&pg=1`，解析 `vod_play_url` 中的 `$$$`、`#`、`$` 选集格式 |
+| JSON 片单 | `https://example.com/feed.json` | 顶层为数组，或 `{ list / items / videos: [...] }`，或 `{ data: ... }` 包装 |
+| 视频直链 | `https://cdn.example.com/video.m3u8` | 以 `.m3u8 / .mp4 / .webm / .mov / .m4v` 结尾，直接生成单部影片 |
+
+JSON 片单每个条目的字段：
+
+```json
+{
+  "list": [
+    {
+      "title": "剧名",
+      "subtitle": "英文副标题（可选）",
+      "region": "韩国",
+      "tags": ["爱情片", "剧情片"],
+      "year": 2026,
+      "rating": 8.8,
+      "synopsis": "简介（可选）",
+      "poster": "https://example.com/poster.jpg",
+      "episodes": [
+        { "name": "第1集", "url": "https://example.com/ep1.m3u8" },
+        { "name": "第2集", "url": "https://example.com/ep2.m3u8" }
+      ]
+    }
+  ]
+}
+```
+
+- `title` 也可写作 `name` / `vod_name`；选集字段也支持 `playlist` / `sources` / `urls`，或直接给单个 `url` / `src` / `link`。
+- 仓库自带示例片单 `public/demo-feed.json`，预览时可直接添加 `http://localhost:4173/demo-feed.json` 体验。
+- 地址仅接受 `http://` / `https://`；请求 12 秒超时；返回网页或非 JSON 时会给出中文提示；跨域（CORS）由目标接口决定。
+- 远程海报加载失败时自动回退为本地生成的插画封面。
+
+## 本地存储
+
+所有数据仅保存在当前浏览器（`localStorage`），不会上传：
+
+- `peachy.v1.settings`：主题、外观、自动连播等设置
+- `peachy.v1.favorites`：追剧列表
+- `peachy.v1.progress`：观看进度
+- `peachy.v1.sources`：自定义数据源
+
+## PWA
+
+- `public/manifest.webmanifest` 提供应用名称、图标与独立窗口配置，可「添加到主屏幕」；清单使用相对路径，兼容 GitHub Pages 子路径。
+- `public/sw.js` 在生产环境注册：静态资源缓存优先并在后台更新，页面导航网络优先、离线时回退到作用域内的 `index.html`，示例视频在首次播放后自动缓存以供离线观看。修改缓存策略后请递增文件顶部的 `CACHE_NAME`。
+
+## 目录结构
+
+```
+index.html
+vite.config.js
+playwright.config.js
+.gitignore
+.github/workflows/
+  deploy.yml              推送到 main 后自动构建并发布到 GitHub Pages
+electron/
+  main.cjs                桌面端主进程：内置静态服务、宽屏/手机视图切换菜单
+scripts/
+  dist.mjs                使用 @electron/packager 打包 Windows 便携版
+build/
+  icon.ico                桌面软件图标
+public/
+  demo-feed.json          示例 JSON 片单（视频使用相对路径）
+  manifest.webmanifest    PWA 清单（相对路径）
+  sw.js                   Service Worker（按作用域缓存，兼容子路径部署）
+  icons/                  PWA 图标（SVG / PNG / maskable）
+  videos/                 10 段本地示例短片（约 22 MB）
+src/
+  App.jsx                 页面切换、全局状态与弹层
+  components/             Home / HeroCarousel / Category / Profile / SearchOverlay
+                          Detail / Player / SourceSheet / ShowCard / Poster
+  data/catalog.js         87 部演示剧、分类体系、选集与筛选
+  data/art.js             插画风 SVG 海报与横版背景生成
+  hooks/usePersistentState.js
+  lib/theme.js            配色生成与对比度校验
+  lib/sources.js          数据源识别、解析与连接
+  lib/progress.js         进度合并与继续观看列表
+  lib/storage.js          localStorage 安全读写
+  styles/index.css        设计系统与全部页面样式
+tests/
+  *.test.js               Vitest 单元测试
+  e2e/smoke.spec.js       Playwright 手机视口端到端测试
+  e2e/desktop.spec.js     Playwright 笔记本宽屏布局测试
+```
+
+## 演示内容说明
+
+- 内置片库中的剧名、简介、评分均为虚构演示内容，封面由程序生成，不代表任何真实影视作品。
+- 所有选集播放的都是本地公开示例短片，每部剧对应其中一段，仅用于演示播放器功能，与剧情无关。
+- 示例视频来源与许可：
+  - `flower.mp4`、`friday.mp4`、`crystal.mp4`、`elf.mp4`、`frog.mp4`、`monster.mp4`、`pig.mp4`、`rabbit.mp4`：来自 [mdn/learning-area](https://github.com/mdn/learning-area)（CC0 1.0 公有领域）。
+  - `big-buck-bunny-30s.mp4`：《Big Buck Bunny》30 秒片花，Blender Foundation（CC BY 3.0，取自 [bower-media-samples](https://github.com/bower-media-samples/big-buck-bunny-480p-30s)）。
+  - `sintel-trailer.mp4`：Blender Foundation《Sintel》预告片（CC BY 3.0，取自 W3C 示例资源并本地化）。

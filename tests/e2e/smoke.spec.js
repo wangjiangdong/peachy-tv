@@ -1,0 +1,199 @@
+import { test, expect } from '@playwright/test';
+
+test.describe('桃气 TV 移动端冒烟测试', () => {
+  test('首页：底部分区、三地区标签与下滑自动加载', async ({ page }) => {
+    await page.goto('/');
+
+    await expect(page.locator('.nav-item')).toHaveText(['首页', '分类', '用户']);
+    await expect(page.locator('.region-tab')).toHaveText(['韩国剧', '中国剧', '日本剧']);
+    await expect(page.locator('.region-tab').first()).toHaveAttribute('aria-selected', 'true');
+
+    const heroCards = page.locator('.hero-card');
+    await expect(heroCards).toHaveCount(3);
+
+    const feedCards = page.locator('.section--feed .show-card:not(.skeleton-card)');
+    await expect(feedCards).toHaveCount(6);
+
+    const feedTail = page.locator('.feed-tail');
+    for (let i = 0; i < 30; i += 1) {
+      if (await page.locator('.feed-end').isVisible().catch(() => false)) break;
+      await feedTail.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(900);
+    }
+    await expect(page.locator('.feed-end')).toBeVisible();
+    const total = await feedCards.count();
+    expect(total).toBeGreaterThan(6);
+    await expect(page.locator('.feed-end__sub')).toContainText(`已为你加载 ${total} 部韩国剧`);
+
+    await page.locator('.region-tab', { hasText: '中国剧' }).click();
+    await expect(page.locator('.region-tab', { hasText: '中国剧' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.locator('.home-lead')).toContainText('华语好剧精选');
+    await expect(page.locator('.section--feed')).toHaveAttribute(
+      'aria-label',
+      /中国剧/,
+    );
+  });
+
+  test('分类：地区 × 题材筛选、展开全部与清除', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('.nav-item', { hasText: '分类' }).click();
+
+    await expect(page.locator('.category-page')).toBeVisible();
+    const regionChips = page.locator('.chip-scroll[aria-label="按地区筛选"] .chip');
+    await expect(regionChips.filter({ hasText: '加拿大剧' })).toHaveCount(1);
+    await expect(regionChips.filter({ hasText: '巴西剧' })).toHaveCount(1);
+
+    await regionChips.filter({ hasText: /^韩剧$/ }).click();
+    await page
+      .locator('.chip-scroll[aria-label="按题材筛选"] .chip')
+      .filter({ hasText: /^爱情片$/ })
+      .click();
+
+    await expect(page.locator('.result-bar__text')).toContainText('韩剧 / 爱情片');
+    const filteredCount = await page
+      .locator('.result-bar__text strong')
+      .evaluate((node) => Number(node.textContent));
+    expect(filteredCount).toBeGreaterThanOrEqual(2);
+
+    await page.locator('.filter-toggle').click();
+    await expect(page.locator('.chip-grid')).toBeVisible();
+    await page.locator('.filter-toggle').click();
+    await expect(page.locator('.chip-grid')).toHaveCount(0);
+
+    await page.locator('.result-bar .pill-action').click();
+    await expect(page.locator('.result-bar__text')).toContainText('部好剧，慢慢挑');
+  });
+
+  test('刷新页面或点击换一批会展示不同的电视剧', async ({ page }) => {
+    await page.goto('/');
+    const snapshot = async () =>
+      [
+        ...(await page.locator('.hero-card__title').allInnerTexts()),
+        ...(await page.locator('.section--feed .show-card__title').allInnerTexts()),
+      ].join('|');
+
+    const initial = await snapshot();
+    expect(initial.split('|')).toHaveLength(9);
+
+    await page.locator('.home-top .icon-btn--shuffle').click();
+    await expect(page.locator('.toast')).toContainText('新剧');
+    await expect.poll(snapshot).not.toBe(initial);
+    const shuffled = await snapshot();
+
+    await page.reload({ waitUntil: 'networkidle' });
+    await expect.poll(snapshot).not.toBe(shuffled);
+  });
+
+  test('点击某部剧会播放它对应的视频', async ({ page }) => {
+    await page.goto('/');
+    const firstCard = page.locator('.section--feed .show-card').first();
+    const title = (await firstCard.locator('.show-card__title').innerText()).trim();
+    await firstCard.click();
+    await expect(page.locator('.detail-overlay h1')).toHaveText(title);
+    await page.locator('.detail-overlay .detail-play').click();
+    await page.waitForFunction(() => {
+      const video = document.querySelector('video');
+      return video && video.readyState >= 2 && !video.paused;
+    });
+    const played = await page.evaluate(() => {
+      const video = document.querySelector('video');
+      return { src: video.currentSrc, width: video.videoWidth, height: video.videoHeight };
+    });
+    expect(played.src).toMatch(/\/videos\/[a-z0-9-]+\.mp4$/);
+    expect(played.width).toBeGreaterThan(0);
+    expect(played.height).toBeGreaterThan(0);
+    await expect(page.locator('.player-topbar__title h1')).toHaveText(title);
+  });
+
+  test('搜索、详情与播放器：本地短片可播放并切换控制栏', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('.home-top .icon-btn--glass').click();
+    await expect(page.locator('.search-overlay')).toBeVisible();
+
+    await page.locator('.search-field input').fill('时间');
+    await expect(page.locator('.search-count')).toContainText('部');
+    const firstResult = page.locator('.search-result').first();
+    await expect(firstResult).toBeVisible();
+    const title = (await firstResult.locator('.search-result__head').innerText()).split('\n')[0];
+    await firstResult.click();
+
+    const detail = page.locator('.detail-overlay');
+    await expect(detail).toBeVisible();
+    await expect(detail.locator('h1')).toHaveText(title);
+    await expect(detail.locator('.episode-pill').first()).toBeVisible();
+
+    await detail.locator('.detail-play').click();
+    await expect(page.locator('.player-wrap, .video-wrap').first()).toBeVisible();
+    await page.waitForFunction(() => {
+      const video = document.querySelector('video');
+      return video && video.readyState >= 2 && !video.paused;
+    });
+    await expect(page.locator('.player-topbar__title')).toContainText(title);
+    await expect(page.locator('.player-topbar__title')).toContainText('演示片源');
+
+    await page.waitForTimeout(3300);
+    await expect(page.locator('.video-wrap.show-controls')).toHaveCount(0);
+    await page.locator('video').click({ position: { x: 320, y: 40 } });
+    await expect(page.locator('.video-wrap.show-controls')).toHaveCount(1);
+
+    await page.waitForFunction(() => {
+      const video = document.querySelector('video');
+      return video && video.currentTime > 2.2;
+    });
+    await page.locator('.player-topbar button[aria-label="返回详情"]').click();
+    await expect(page.locator('.detail-overlay')).toBeVisible();
+    await expect(page.locator('.detail-play')).toContainText('继续观看');
+
+    await page.locator('.detail-topbar button[aria-label="返回"]').click();
+    await expect(page.locator('.detail-overlay')).toHaveCount(0);
+    await expect(page.locator('section[aria-label="继续观看"]')).toBeVisible();
+  });
+
+  test('用户：外观设置持久化与数据源添加校验', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('.nav-item', { hasText: '用户' }).click();
+
+    await page.locator('.segmented[aria-label="外观模式"] .segmented__item', { hasText: '夜览' }).click();
+    await expect(page.locator('.app')).toHaveAttribute('data-mode', 'dark');
+    const palette = page.locator('.palette-option').nth(1);
+    const paletteName = (await palette.locator('strong').innerText()).trim();
+    await palette.click();
+    await page.locator('.segmented[aria-label="圆角风格"] .segmented__item').nth(2).click();
+
+    await page.reload();
+    await page.waitForSelector('.app');
+    await expect(page.locator('.app')).toHaveAttribute('data-mode', 'dark');
+    await page.locator('.nav-item', { hasText: '用户' }).click();
+    await expect(page.locator('.panel[aria-label="外观与配色"] .panel-head__text')).toContainText(
+      `${paletteName} · 夜览`,
+    );
+    await expect(page.locator('.segmented[aria-label="圆角风格"] .segmented__item.is-active')).toHaveText(
+      '利落',
+    );
+
+    await page.locator('.add-source-btn').click();
+    const sheet = page.locator('.sheet');
+    await expect(sheet).toBeVisible();
+    const fields = sheet.locator('.field input');
+    await fields.nth(0).fill('示例 JSON 片单');
+    await fields.nth(1).fill('/missing-feed.json');
+    await sheet.locator('.source-submit').click();
+    // 预览服务的 SPA 回退会把不存在的路径返回为 HTML，应提示“不是 JSON 片单”
+    await expect(sheet.locator('.form-error')).toContainText('网页');
+
+    await fields.nth(1).fill('/demo-feed.json');
+    await sheet.locator('.source-submit').click();
+    await expect(page.locator('.sheet')).toHaveCount(0);
+    const row = page.locator('.source-row--custom', { hasText: '示例 JSON 片单' });
+    await expect(row).toBeVisible();
+    await expect(row.locator('.source-row__status')).toContainText(/JSON 片单 · \d+ 部内容/);
+
+    await page.locator('.nav-item', { hasText: '首页' }).click();
+    const external = page.locator('section[aria-label="来自我的片源"]');
+    await expect(external).toBeVisible();
+    expect(await external.locator('.show-card').count()).toBeGreaterThan(0);
+  });
+});

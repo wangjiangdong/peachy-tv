@@ -1,0 +1,9 @@
+node_modules/
+dist/
+release/
+build/electron-cache/
+.tmp/
+test-results/
+playwright-report/
+*.log
+软件需求
