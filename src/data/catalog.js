@@ -256,22 +256,24 @@ export function shuffleWithSeed(list, seed) {
   return result;
 }
 
-function getOrderedPool(regionKey, seed = 0) {
-  const pool = REGION_GROUPS[regionKey] ?? KR_SHOWS;
+function getOrderedPool(regionKey, seed = 0, groups = REGION_GROUPS) {
+  const sourceGroups = groups ?? REGION_GROUPS;
+  const pool = sourceGroups[regionKey] ?? REGION_GROUPS[regionKey] ?? KR_SHOWS;
   return seed ? shuffleWithSeed(pool, seed) : pool;
 }
 
-export function getFeaturedShows(regionKey, seed = 0) {
-  return getOrderedPool(regionKey, seed).slice(0, HERO_COUNT);
+export function getFeaturedShows(regionKey, seed = 0, groups) {
+  return getOrderedPool(regionKey, seed, groups).slice(0, HERO_COUNT);
 }
 
-export function getFeedShows(regionKey, seed = 0) {
-  return getOrderedPool(regionKey, seed).slice(HERO_COUNT);
+export function getFeedShows(regionKey, seed = 0, groups) {
+  return getOrderedPool(regionKey, seed, groups).slice(HERO_COUNT);
 }
 
-export function getRankedRail(regionKey, offset = 0, size = 8, seed = 0) {
-  const featuredIds = new Set(getFeaturedShows(regionKey, seed).map((show) => show.id));
-  const pool = (REGION_GROUPS[regionKey] ?? KR_SHOWS).filter(
+export function getRankedRail(regionKey, offset = 0, size = 8, seed = 0, groups) {
+  const featuredIds = new Set(getFeaturedShows(regionKey, seed, groups).map((show) => show.id));
+  const sourceGroups = groups ?? REGION_GROUPS;
+  const pool = (sourceGroups[regionKey] ?? REGION_GROUPS[regionKey] ?? KR_SHOWS).filter(
     (show) => !featuredIds.has(show.id),
   );
   const sorted = [...pool].sort((a, b) => b.rating - a.rating);
@@ -360,7 +362,7 @@ export function filterShows(shows, { genre = '', regionLabel = '', query = '' } 
   });
 }
 
-export const SUGGESTED_KEYWORDS = ['星光落在你肩上', '春日来信', '时间邮局', '首尔恋爱信号', '樱花坂的约定', '长安月照归人', '月光便利店'];
+export const SUGGESTED_KEYWORDS = ['爱情', '悬疑', '喜剧', '韩剧', '国产剧', '日剧', '动作', '动画'];
 
 export function getResumeInfo(show, progress) {
   const count = getEpisodeCount(show);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Home as HomeIcon, LayoutGrid, UserRound } from 'lucide-react';
+import { Check, Flower2, Home as HomeIcon, LayoutGrid, LoaderCircle, UserRound } from 'lucide-react';
 import Home from './components/Home';
 import Category from './components/Category';
 import Profile from './components/Profile';
@@ -10,9 +10,11 @@ import SourceSheet from './components/SourceSheet';
 import { usePersistentState } from './hooks/usePersistentState';
 import {
   BUILTIN_SHOWS,
+  REGION_GROUPS,
   createFeedSeed,
   getResumeInfo,
 } from './data/catalog';
+import { LIVE_SOURCE_NAME, buildRegionGroups, loadLiveFeed } from './data/live';
 import {
   DEFAULT_SETTINGS,
   STORAGE_KEYS,
@@ -52,6 +54,7 @@ export default function App() {
   const [sourceSheetOpen, setSourceSheetOpen] = useState(false);
   const [toast, setToast] = useState(null);
   const [sourceStates, setSourceStates] = useState({});
+  const [liveFeed, setLiveFeed] = useState({ status: 'loading', feed: null, error: null });
   const sourceStatesRef = useRef(sourceStates);
   const toastTimerRef = useRef(null);
 
@@ -90,6 +93,27 @@ export default function App() {
     window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
+
+  // 加载默认片源（量子资源 lzm3u8）的静态快照
+  useEffect(() => {
+    let alive = true;
+    loadLiveFeed()
+      .then((feed) => {
+        if (alive) setLiveFeed({ status: 'ready', feed, error: null });
+      })
+      .catch((error) => {
+        if (alive) setLiveFeed({ status: 'error', feed: null, error: error?.message || '片源加载失败' });
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (liveFeed.status === 'error') {
+      showToast('默认片源加载失败，已切换到演示片库');
+    }
+  }, [liveFeed.status, showToast]);
 
   const loadSourceById = useCallback(async (source, { force = false } = {}) => {
     const existing = sourceStatesRef.current[source.id];
@@ -160,7 +184,14 @@ export default function App() {
     return items;
   }, [sources, sourceStates]);
 
-  const allShows = useMemo(() => [...BUILTIN_SHOWS, ...externalItems], [externalItems]);
+  const liveReady = liveFeed.status === 'ready' && Boolean(liveFeed.feed);
+  const liveRegionGroups = useMemo(
+    () => (liveReady ? buildRegionGroups(liveFeed.feed) : null),
+    [liveReady, liveFeed.feed],
+  );
+  const regionGroups = liveRegionGroups ?? REGION_GROUPS;
+  const baseShows = liveReady ? liveFeed.feed.catalog : BUILTIN_SHOWS;
+  const allShows = useMemo(() => [...baseShows, ...externalItems], [baseShows, externalItems]);
   const showMap = useMemo(() => new Map(allShows.map((show) => [show.id, show])), [allShows]);
 
   const detailShow = detailId ? showMap.get(detailId) : null;
@@ -379,6 +410,25 @@ export default function App() {
     showToast('已恢复默认外观');
   }, [setSettings, showToast]);
 
+  if (liveFeed.status === 'loading') {
+    return (
+      <div className="app app--boot" data-mode={settings.mode} data-pattern={settings.pattern} style={theme.style}>
+        <div className="boot-screen" role="status" aria-live="polite">
+          <span className="brand__mark" aria-hidden="true">
+            <Flower2 size={20} strokeWidth={2.3} />
+          </span>
+          <p className="boot-screen__brand">
+            桃气<em>TV</em>
+          </p>
+          <p className="boot-screen__hint">
+            <LoaderCircle size={16} className="spin" aria-hidden="true" />
+            正在连接片源…
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="app" data-mode={settings.mode} data-pattern={settings.pattern} style={theme.style}>
       <a className="skip-link" href="#main-stage">
@@ -399,6 +449,7 @@ export default function App() {
             onGoCategory={() => handleTabChange('category')}
             onOpenSearch={handleOpenSearch}
             externalItems={externalItems}
+            regionGroups={regionGroups}
           />
         ) : null}
         {tab === 'category' ? (
@@ -419,6 +470,15 @@ export default function App() {
             onAddSource={handleOpenSourceSheet}
             onClearHistory={handleClearHistory}
             onResetAppearance={handleResetAppearance}
+            liveInfo={{
+              ready: liveReady,
+              count: liveFeed.feed?.catalog?.length ?? 0,
+              sourceCount: liveFeed.feed?.sources?.length ?? 1,
+              api: liveFeed.feed?.api ?? '',
+              updatedAt: liveFeed.feed?.updatedAt ?? '',
+              sourceName: liveFeed.feed?.source || LIVE_SOURCE_NAME,
+              error: liveFeed.error,
+            }}
           />
         ) : null}
       </div>

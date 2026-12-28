@@ -1,0 +1,429 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseCmsPayload } from '../src/lib/sources.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const OUTPUT_DIR = path.join(ROOT, 'public', 'live-feed');
+const OUTPUT_FILE = path.join(OUTPUT_DIR, 'feed.json');
+
+// 多源电视剧资源接口：只采集电视剧分类，过滤伦理/成人/短剧等无关内容
+const SOURCE_DEFINITIONS = [
+  {
+    id: 'lzi',
+    name: '量子资源',
+    urls: [
+      'http://cj.lziapi.com/api.php/provide/vod/from/lzm3u8',
+      'https://lzzyapi.com/api.php/provide/vod/from/lzm3u8/',
+    ],
+  },
+  { id: 'hn', name: '红牛资源', urls: ['http://hongniuzy2.com/api.php/provide/vod/from/hnm3u8'] },
+  { id: 'open', name: '开放电影', urls: ['http://vod-demo.onrender.com/pubdovod.php'] },
+  { id: 'zyku', name: '优质资源库', urls: ['http://api.1080zyku.com/inc/api.php/provide/vod'] },
+  { id: 'kan39', name: '39影視', urls: ['http://39kan.com/api.php/provide/vod'] },
+  { id: 'tt', name: '天堂资源', urls: ['http://vipmv.cc/api.php/provide/vod'] },
+  { id: 'leho', name: '乐活影视', urls: ['http://lehootv.com/api.php/provide/vod'] },
+  { id: 'trj', name: '唐人街', urls: ['http://tangrenjie.tv/api.php/provide/vod'] },
+  { id: 'kd', name: '酷点资源', urls: ['http://api.kuapi.cc/api.php/provide/vod'] },
+  { id: 'wl', name: '卧龙资源', urls: ['http://collect.wolongzyw.com/api.php/provide/vod'] },
+  { id: 'kd2', name: '酷点资源2', urls: ['http://kudian10.com/api.php/provide/vod'] },
+  { id: 'yk', name: '影库资源网', urls: ['http://api.ykapi.net/api.php/provide/vod'] },
+  { id: 'kc', name: '快车资源', urls: ['http://caiji.kczyapi.com/api.php/provide/vod/from/kcm3u8'] },
+  { id: 'ttzy', name: '探探资源', urls: ['http://apittzy.com/api.php/provide/vod'] },
+  { id: 'sd', name: '閃電資源', urls: ['http://sdzyapi.com/api.php/provide/vod/from/sdm3u8'] },
+  { id: 'jy', name: '金鹰资源', urls: ['http://jyzyapi.com/provide/vod/from/jinyingm3u8'] },
+  { id: 'gs', name: '光速资源', urls: ['http://api.guangsuapi.com/api.php/provide/vod/from/gsm3u8'] },
+  { id: 'ly', name: '老鸭资源采集', urls: ['http://api.apilyzy.com/api.php/provide/vod'] },
+  { id: 'uku', name: 'U酷资源', urls: ['http://api.ukuapi.com/api.php/provide/vod'] },
+  { id: 'bdx', name: '北斗星资源', urls: ['http://m3u8.bdxzyapi.com/api.php/provide/vod'] },
+  { id: 'yh', name: '樱花资源网', urls: ['http://m3u8.apiyhzy.com/api.php/provide/vod'] },
+  { id: 'sd2', name: '闪电资源', urls: ['http://sdzyapi.com/api.php/provide/vod'] },
+  { id: 'fs', name: '飞速资源', urls: ['http://feisuzy.com/api.php/provide/vod'] },
+  { id: 'kb', name: '快播资源', urls: ['http://www.kuaibozy.com/api.php/provide/vod'] },
+  { id: 'bd', name: '百度资源', urls: ['http://api.apibdzy.com/api.php/provide/vod'] },
+  { id: 'ad', name: '艾旦影视', urls: ['http://lovedan.net/api.php/provide/vod'] },
+  { id: 'ph', name: '飘花电影', urls: ['http://www.zzrhgg.com/api.php/provide/vod'] },
+  { id: 'wm', name: '网民电影', urls: ['http://prinevillesda.org/api.php/provide/vod'] },
+  { id: 'tk', name: '天空資源', urls: ['http://m3u8.tiankongapi.com/api.php/provide/vod/from/tkm3u8'] },
+  { id: 'hwk', name: '海外看資源', urls: ['http://haiwaikan.com/api.php/provide/vod'] },
+];
+
+// 已知包含成人内容的站点直接排除
+const EXCLUDED_SOURCE_NAMES = new Set(['森林资源', '奥斯卡资源网', '丝袜资源']);
+
+const MAX_SOURCES = 8;
+const MAX_REGION_SHOWS = 100;
+const MAX_CATALOG_SHOWS = 900;
+const MAX_EPISODES = 120;
+const MAX_SYNOPSIS = 220;
+const REGION_PAGE_SIZE = 20;
+const OTHER_PAGE_SIZE = 15;
+
+// 非电视剧分类（电影/综艺/动漫/短剧/成人等）一律不采集
+const BLOCKED_CLASS_RE =
+  /伦理|三级|写真|福利|擦边|情色|色情|成人|动漫|综艺|电影|短剧|爽剧|解说|体育|赛事|预告|漫剧|演唱会|音乐|网红|直播|图片|明星|其他|纪录|记录/;
+
+// 内容安全过滤：标题/标签/题材出现以下关键词直接丢弃
+const BLOCKED_TEXT_RE =
+  /伦理|三级|情色|色情|成人片|福利视频|写真|擦边|探花|约炮|约操|做爱|性爱|强奸|強姦|乱伦|人妻|中出|无码|有码|女优|淫乱|淫荡|裸露|丝袜|情趣|调教|情欲|porn|xxx|18禁/i;
+
+// 非电视剧的节目形态（综艺/真人秀/游戏节目等）即使混在电视剧分类里也丢弃
+const BLOCKED_MOOD_RE = /真人秀|脱口秀|综艺|晚会|演唱会|电子游戏|游戏竞技|体育|足球|篮球|纪录片|记录/;
+
+const REGION_LABELS = { kr: '韩剧', cn: '国产剧', jp: '日剧' };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function expandUrls(def) {
+  const urls = [];
+  def.urls.forEach((raw) => {
+    const url = String(raw || '').trim();
+    if (!url) return;
+    [url, url.startsWith('http://') ? url.replace('http://', 'https://') : ''].forEach((candidate) => {
+      if (candidate && !urls.includes(candidate)) urls.push(candidate);
+    });
+  });
+  return urls;
+}
+
+function buildQuery(base, params) {
+  const url = new URL(base);
+  Object.entries(params).forEach(([key, value]) => {
+    url.searchParams.set(key, String(value));
+  });
+  return url.toString();
+}
+
+async function requestJson(url, { timeoutMs = 8000, attempts = 1 } = {}) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const response = await fetch(url, {
+        headers: {
+          Accept: 'application/json, text/plain, */*',
+          'User-Agent': 'Mozilla/5.0 (peachy-tv feed builder)',
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const text = (await response.text()).replace(/^\uFEFF/, '').trim();
+      if (!text.startsWith('{')) throw new Error(`返回内容不是 JSON`);
+      return JSON.parse(text);
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts) await sleep(600);
+    }
+  }
+  throw lastError || new Error('请求失败');
+}
+
+async function runPool(items, worker, concurrency = 8) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      results[index] = await worker(items[index], index);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+function classifyClasses(classes) {
+  const list = (Array.isArray(classes) ? classes : [])
+    .map((item) => ({
+      id: Number(item?.type_id),
+      name: String(item?.type_name ?? '').trim(),
+    }))
+    .filter((item) => Number.isFinite(item.id) && item.name && !BLOCKED_CLASS_RE.test(item.name));
+
+  const pick = (pattern, exclude) =>
+    Array.from(
+      new Set(
+        list
+          .filter((item) => pattern.test(item.name) && !(exclude && exclude.test(item.name)))
+          .map((item) => item.id),
+      ),
+    ).slice(0, 2);
+
+  return {
+    cn: pick(/国产剧|大陆剧|内地剧/),
+    kr: pick(/韩国剧|韩剧/, /日韩/),
+    jp: pick(/日本剧|日剧/, /日韩/),
+    krjp: pick(/日韩剧/),
+    other: pick(
+      /欧美剧|美剧|美国剧|英国剧|港台剧|香港剧|港剧|台湾剧|台剧|泰国剧|泰剧|马泰剧|海外剧|新加坡剧/,
+      /日韩/,
+    ),
+  };
+}
+
+function hasDramaClasses(classMap) {
+  return (classMap.cn.length + classMap.kr.length + classMap.jp.length + classMap.krjp.length) > 0;
+}
+
+async function probeSource(def) {
+  let lastError = '';
+  for (const base of expandUrls(def)) {
+    try {
+      const payload = await requestJson(buildQuery(base, { ac: 'list', pg: 1 }), {
+        timeoutMs: 6500,
+        attempts: 1,
+      });
+      if (!payload || !Array.isArray(payload.list) || !Array.isArray(payload.class)) {
+        lastError = '返回格式不是苹果CMS片单';
+        continue;
+      }
+      const classMap = classifyClasses(payload.class);
+      if (!hasDramaClasses(classMap)) {
+        lastError = '没有电视剧分类';
+        continue;
+      }
+      return { ok: true, base, classMap };
+    } catch (error) {
+      lastError = error?.cause?.code || error?.name || error?.message || '请求失败';
+    }
+  }
+  return { ok: false, error: lastError };
+}
+
+function trimText(value, max) {
+  const text = String(value ?? '').trim();
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+function normalizeTitle(title) {
+  return String(title ?? '')
+    .replace(/\s+/g, '')
+    .replace(/[：:·\-—]/g, '')
+    .toLowerCase();
+}
+
+function upgradeToHttps(url) {
+  const value = String(url ?? '').trim();
+  if (value.startsWith('https://')) return value;
+  if (value.startsWith('http://')) return `https://${value.slice(7)}`;
+  return '';
+}
+
+function isBlockedShow(show) {
+  const text = [show.title, show.regionLabel, ...(show.tags ?? []), ...(show.moods ?? [])].join(' ');
+  if (BLOCKED_TEXT_RE.test(text)) return true;
+  return (show.moods ?? []).some((mood) => BLOCKED_MOOD_RE.test(String(mood)));
+}
+
+function slimShow(show) {
+  if (isBlockedShow(show)) return null;
+  const episodes = [];
+  (Array.isArray(show.episodes) ? show.episodes : []).forEach((episode) => {
+    if (episodes.length >= MAX_EPISODES) return;
+    const url = upgradeToHttps(episode?.url);
+    if (!url || !/\.m3u8/i.test(url)) return;
+    episodes.push({ name: episode.name || '', url });
+  });
+  if (episodes.length === 0) return null;
+  const poster = upgradeToHttps(show.remotePoster);
+  return {
+    id: show.id,
+    title: show.title,
+    subtitle: show.subtitle,
+    region: show.region,
+    regionLabel: show.regionLabel,
+    tags: show.tags,
+    moods: show.moods?.length ? show.moods : [show.sourceName || '量子资源'],
+    year: show.year,
+    episodesCount: episodes.length,
+    rating: show.rating,
+    synopsis: trimText(show.synopsis, MAX_SYNOPSIS),
+    source: show.source,
+    sourceName: show.sourceName,
+    remotePoster: poster || undefined,
+    episodes,
+  };
+}
+
+function matchesRegionBucket(show, key) {
+  const label = REGION_LABELS[key];
+  return show.region === key || show.regionLabel === label || (show.tags ?? []).includes(label);
+}
+
+async function collectFromSource(def, probed) {
+  const { base, classMap } = probed;
+  const source = { id: def.id, name: def.name, url: base, kind: 'cms', enabled: true };
+  const payloadCache = new Map();
+
+  const loadType = async (typeId) => {
+    if (payloadCache.has(typeId)) return payloadCache.get(typeId);
+    const payload = await requestJson(
+      buildQuery(base, { ac: 'detail', t: typeId, pg: 1, pagesize: REGION_PAGE_SIZE }),
+      { timeoutMs: 12000, attempts: 2 },
+    );
+    const shows = payload && Array.isArray(payload.list) ? parseCmsPayload(payload, source) : [];
+    payloadCache.set(typeId, shows);
+    await sleep(150);
+    return shows;
+  };
+
+  const out = { kr: [], cn: [], jp: [], other: [] };
+
+  try {
+    for (const key of ['kr', 'cn', 'jp']) {
+      const typeIds = [...(classMap[key] || [])];
+      const sharedIds = key === 'cn' ? [] : classMap.krjp || [];
+      for (const typeId of typeIds) {
+        const shows = await loadType(typeId);
+        shows.forEach((show) => {
+          if (matchesRegionBucket(show, key)) out[key].push(show);
+        });
+      }
+      for (const typeId of sharedIds) {
+        const shows = await loadType(typeId);
+        shows.forEach((show) => {
+          if (show.region === key) out[key].push(show);
+        });
+      }
+    }
+
+    for (const typeId of (classMap.other || []).slice(0, 3)) {
+      const shows = await requestJson(
+        buildQuery(base, { ac: 'detail', t: typeId, pg: 1, pagesize: OTHER_PAGE_SIZE }),
+        { timeoutMs: 12000, attempts: 2 },
+      )
+        .then((payload) => (payload && Array.isArray(payload.list) ? parseCmsPayload(payload, source) : []))
+        .catch(() => []);
+      shows.forEach((show) => out.other.push(show));
+      await sleep(150);
+    }
+  } catch (error) {
+    console.warn(`[fetch-feed] ${def.name} 部分分类获取失败：${error?.message || error}`);
+  }
+
+  return {
+    id: def.id,
+    name: def.name,
+    base,
+    out: {
+      kr: out.kr.map(slimShow).filter(Boolean),
+      cn: out.cn.map(slimShow).filter(Boolean),
+      jp: out.jp.map(slimShow).filter(Boolean),
+      other: out.other.map(slimShow).filter(Boolean),
+    },
+  };
+}
+
+async function main() {
+  const existing = fs.existsSync(OUTPUT_FILE) ? fs.readFileSync(OUTPUT_FILE, 'utf8') : '';
+  const definitions = SOURCE_DEFINITIONS.filter((def) => !EXCLUDED_SOURCE_NAMES.has(def.name));
+  console.log(`[fetch-feed] 开始探测 ${definitions.length} 个电视剧接口…`);
+
+  const probes = await runPool(definitions, async (def) => ({ def, result: await probeSource(def) }), 10);
+  const healthy = probes.filter((entry) => entry.result.ok);
+  probes
+    .filter((entry) => !entry.result.ok)
+    .forEach((entry) => console.warn(`[fetch-feed] ${entry.def.name} 不可用：${entry.result.error}`));
+  console.log(
+    `[fetch-feed] 可用接口 ${healthy.length} 个：${healthy.map((entry) => entry.def.name).join('、') || '无'}`,
+  );
+
+  if (healthy.length === 0) {
+    if (existing) {
+      console.warn('[fetch-feed] 没有可用接口，保留仓库内已有快照');
+      return;
+    }
+    throw new Error('没有可用的电视剧接口，且仓库内没有历史快照');
+  }
+
+  const selected = healthy.slice(0, MAX_SOURCES);
+  const collected = await runPool(
+    selected,
+    (entry) => collectFromSource(entry.def, entry.result),
+    Math.min(6, selected.length),
+  );
+
+  const regions = { kr: [], cn: [], jp: [] };
+  const regionTitleSets = { kr: new Set(), cn: new Set(), jp: new Set() };
+  const catalog = [];
+  const catalogTitles = new Set();
+  const sourceStats = [];
+
+  const pushCatalog = (show) => {
+    const titleKey = normalizeTitle(show.title);
+    if (!titleKey || catalogTitles.has(titleKey) || catalog.length >= MAX_CATALOG_SHOWS) return false;
+    catalogTitles.add(titleKey);
+    catalog.push(show);
+    return true;
+  };
+
+  collected.forEach((result) => {
+    let contributed = 0;
+    ['kr', 'cn', 'jp'].forEach((key) => {
+      result.out[key].forEach((show) => {
+        const titleKey = normalizeTitle(show.title);
+        if (!titleKey || regionTitleSets[key].has(titleKey)) return;
+        if (regions[key].length >= MAX_REGION_SHOWS) return;
+        regionTitleSets[key].add(titleKey);
+        regions[key].push(show);
+        pushCatalog(show);
+        contributed += 1;
+      });
+    });
+    result.out.other.forEach((show) => {
+      if (pushCatalog(show)) contributed += 1;
+    });
+    if (contributed > 0) {
+      sourceStats.push({
+        id: result.id,
+        name: result.name,
+        api: result.base,
+        count: contributed,
+      });
+      console.log(
+        `[fetch-feed] ${result.name}：韩剧 ${result.out.kr.length} / 国产剧 ${result.out.cn.length} / 日剧 ${result.out.jp.length} / 其他剧集 ${result.out.other.length}，入选 ${contributed} 部`,
+      );
+    }
+  });
+
+  // 如果某个地区没有单独内容，用全部分类中同地区的剧集补齐
+  ['kr', 'cn', 'jp'].forEach((key) => {
+    if (regions[key].length > 0) return;
+    regions[key] = catalog
+      .filter((show) => matchesRegionBucket(show, key))
+      .slice(0, MAX_REGION_SHOWS);
+  });
+
+  const regionTotal = Object.values(regions).reduce((sum, list) => sum + list.length, 0);
+  if (regionTotal === 0 || catalog.length === 0) {
+    if (existing) {
+      console.warn('[fetch-feed] 没有获取到电视剧内容，保留仓库内已有快照');
+      return;
+    }
+    throw new Error('没有获取到任何电视剧内容');
+  }
+
+  const feed = {
+    source: sourceStats[0]?.name || '量子资源',
+    api: sourceStats[0]?.api || '',
+    sources: sourceStats,
+    updatedAt: new Date().toISOString(),
+    counts: {
+      kr: regions.kr.length,
+      cn: regions.cn.length,
+      jp: regions.jp.length,
+      catalog: catalog.length,
+    },
+    regions,
+    catalog,
+  };
+  fs.mkdirSync(OUTPUT_DIR, { recursive: true });
+  fs.writeFileSync(OUTPUT_FILE, JSON.stringify(feed));
+  const sizeKb = (fs.statSync(OUTPUT_FILE).size / 1024).toFixed(0);
+  console.log(
+    `[fetch-feed] 快照已生成：韩剧 ${regions.kr.length} / 国产剧 ${regions.cn.length} / 日剧 ${regions.jp.length} / 全部电视剧 ${catalog.length} 部，聚合 ${sourceStats.length} 个接口，共 ${sizeKb} KB`,
+  );
+}
+
+main().catch((error) => {
+  console.error(`[fetch-feed] 生成快照失败：${error?.message || error}`);
+  process.exitCode = 1;
+});

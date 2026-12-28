@@ -637,7 +637,7 @@ export default function Player({
             className="video-el"
             playsInline
             preload="metadata"
-            poster={getBackdrop(show)}
+            poster={show.remotePoster || getBackdrop(show)}
             onClick={handleVideoClick}
             onLoadedMetadata={handleLoadedMetadata}
             onDurationChange={(event) => {
@@ -736,7 +736,7 @@ export default function Player({
                         <Volume2 size={18} strokeWidth={2.1} />
                       )}
                     </button>
-                    <span className="video-source-tag">{isDemo ? '演示片源' : '我的片源'}</span>
+                    <span className="video-source-tag">{isDemo ? '演示片源' : show.sourceName || '我的片源'}</span>
                   </div>
                   <div className="video-buttons__right">
                     <button

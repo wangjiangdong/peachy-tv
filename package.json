@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "desktop": "npm run build && electron .",
     "dist:desktop": "npm run build && node scripts/dist.mjs",
+    "fetch:feed": "node scripts/fetch-feed.mjs",
     "test": "vitest run",
     "test:e2e": "playwright test"
   },

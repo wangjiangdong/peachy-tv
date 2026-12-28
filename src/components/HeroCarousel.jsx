@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Play, Star } from 'lucide-react';
-import { getBackdrop } from '../data/art';
+import { getBackdropLayers } from '../data/art';
 import { getEpisodeCount, getResumeInfo } from '../data/catalog';
 
 export default function HeroCarousel({ items, tab, progress, onOpen, onPlay }) {
@@ -59,7 +59,7 @@ export default function HeroCarousel({ items, tab, progress, onOpen, onPlay }) {
             <article
               key={show.id}
               className="hero-card"
-              style={{ backgroundImage: `url("${getBackdrop(show)}")` }}
+              style={{ backgroundImage: getBackdropLayers(show) }}
               onClick={() => onOpen(show)}
               onKeyDown={(event) => {
                 if (event.target !== event.currentTarget) return;
@@ -78,9 +78,13 @@ export default function HeroCarousel({ items, tab, progress, onOpen, onPlay }) {
               </div>
               <div className="hero-card__content">
                 <div className="hero-card__eyebrow">
-                  <Star size={12} fill="currentColor" strokeWidth={0} />
-                  <span>{Number(show.rating).toFixed(1)}</span>
-                  <span className="hero-card__dot" />
+                  {Number(show.rating) > 0 ? (
+                    <>
+                      <Star size={12} fill="currentColor" strokeWidth={0} />
+                      <span>{Number(show.rating).toFixed(1)}</span>
+                      <span className="hero-card__dot" />
+                    </>
+                  ) : null}
                   <span>{show.moods.slice(0, 3).join(' / ')}</span>
                 </div>
                 <h2 className="hero-card__title">{show.title}</h2>

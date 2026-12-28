@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { ChevronLeft, Heart, Info, Link2, Play, Star } from 'lucide-react';
 import ShowCard from './ShowCard';
-import { getBackdrop } from '../data/art';
+import { getBackdropLayers } from '../data/art';
 import {
   REGION_CATEGORIES,
   getEpisodeCount,
@@ -73,7 +73,7 @@ export default function Detail({
       aria-label={`${show.title}详情`}
       ref={overlayRef}
     >
-      <div className="detail-hero" style={{ backgroundImage: `url("${getBackdrop(show)}")` }}>
+      <div className="detail-hero" style={{ backgroundImage: getBackdropLayers(show) }}>
         <div className="detail-hero__shade" />
         <div className="detail-topbar">
           <button

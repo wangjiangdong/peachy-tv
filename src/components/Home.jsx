@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import HeroCarousel from './HeroCarousel';
 import ShowCard from './ShowCard';
-import { getBackdrop } from '../data/art';
+import { getBackdropLayers } from '../data/art';
 import {
   GRID_INITIAL,
   REGION_TABS,
@@ -52,10 +52,11 @@ export default function Home({
   onGoCategory,
   onOpenSearch,
   externalItems,
+  regionGroups,
 }) {
   const tab = getRegionTab(region);
-  const featured = useMemo(() => getFeaturedShows(region, seed), [region, seed]);
-  const feedPool = useMemo(() => getFeedShows(region, seed), [region, seed]);
+  const featured = useMemo(() => getFeaturedShows(region, seed, regionGroups), [region, seed, regionGroups]);
+  const feedPool = useMemo(() => getFeedShows(region, seed, regionGroups), [region, seed, regionGroups]);
   const batch = getGridBatchSize(region);
 
   const [visibleCount, setVisibleCount] = useState(GRID_INITIAL);
@@ -66,7 +67,10 @@ export default function Home({
   const hasScrolledRef = useRef(false);
   const loadTimerRef = useRef(null);
 
-  const ranked = useMemo(() => getRankedRail(region, railOffset, 8, seed), [region, railOffset, seed]);
+  const ranked = useMemo(
+    () => getRankedRail(region, railOffset, 8, seed, regionGroups),
+    [region, railOffset, seed, regionGroups],
+  );
   const continueList = useMemo(() => buildContinueList(progress, showMap), [progress, showMap]);
   const visibleShows = feedPool.slice(0, visibleCount);
   const hasMore = visibleCount < feedPool.length;
@@ -223,7 +227,7 @@ export default function Home({
                 >
                   <div
                     className="continue-card__art"
-                    style={{ backgroundImage: `url("${getBackdrop(item.show)}")` }}
+                    style={{ backgroundImage: getBackdropLayers(item.show) }}
                   >
                     <span className="continue-card__play" aria-hidden="true">
                       <Play size={15} fill="currentColor" strokeWidth={0} />

@@ -1,6 +1,18 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { test, expect } from '@playwright/test';
 
+const LIVE_FEED = JSON.parse(
+  fs.readFileSync(path.resolve(process.cwd(), 'public', 'live-feed', 'feed.json'), 'utf8'),
+);
+const LIVE_TITLES = new Set(LIVE_FEED.catalog.map((show) => show.title));
+
 test.describe('桃气 TV 移动端冒烟测试', () => {
+  // 这组用例验证离线兜底的演示片库：拦截默认片源快照，强制回退到本地示例视频
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/live-feed/feed.json', (route) => route.abort());
+  });
+
   test('首页：底部分区、三地区标签与下滑自动加载', async ({ page }) => {
     await page.goto('/');
 
@@ -195,5 +207,70 @@ test.describe('桃气 TV 移动端冒烟测试', () => {
     const external = page.locator('section[aria-label="来自我的片源"]');
     await expect(external).toBeVisible();
     expect(await external.locator('.show-card').count()).toBeGreaterThan(0);
+  });
+});
+
+test.describe('桃气 TV 默认片源（多源电视剧聚合）', () => {
+  const SOURCE_NAMES = LIVE_FEED.sources.map((source) => source.name);
+  const SOURCE_PATTERN = new RegExp(SOURCE_NAMES.join('|'));
+
+  test('首页展示接口真实电视剧，详情与播放器使用接口选集', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('.hero-card')).toHaveCount(3);
+
+    const heroTitles = await page.locator('.hero-card__title').allInnerTexts();
+    expect(heroTitles).toHaveLength(3);
+    heroTitles.forEach((title) => expect(LIVE_TITLES.has(title.trim())).toBe(true));
+
+    const feedCards = page.locator('.section--feed .show-card:not(.skeleton-card)');
+    await expect(feedCards).toHaveCount(6);
+    const feedTitles = await page.locator('.section--feed .show-card__title').allInnerTexts();
+    feedTitles.forEach((title) => expect(LIVE_TITLES.has(title.trim())).toBe(true));
+
+    const firstCard = feedCards.first();
+    const title = (await firstCard.locator('.show-card__title').innerText()).trim();
+    await firstCard.click();
+
+    const detail = page.locator('.detail-overlay');
+    await expect(detail.locator('h1')).toHaveText(title);
+    await expect(detail.locator('.detail-source-note')).toContainText('片源来自');
+    await expect(detail.locator('.detail-source-note')).toContainText(SOURCE_PATTERN);
+    expect(await detail.locator('.episode-pill').count()).toBeGreaterThan(0);
+    await expect(detail.locator('.detail-section__head').first()).not.toContainText('演示片源');
+
+    await detail.locator('.detail-play').click();
+    await expect(page.locator('.player-wrap, .video-wrap').first()).toBeVisible();
+    await expect(page.locator('.player-topbar__title')).toContainText(title);
+    await expect(page.locator('.player-topbar__title')).toContainText(SOURCE_PATTERN);
+    await expect(page.locator('video')).toHaveCount(1);
+  });
+
+  test('默认片源的首页换一批与刷新都会展示不同电视剧', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('.hero-card')).toHaveCount(3);
+    const snapshot = async () =>
+      [
+        ...(await page.locator('.hero-card__title').allInnerTexts()),
+        ...(await page.locator('.section--feed .show-card__title').allInnerTexts()),
+      ].join('|');
+
+    const initial = await snapshot();
+    await page.locator('.home-top .icon-btn--shuffle').click();
+    await expect(page.locator('.toast')).toContainText('新剧');
+    await expect.poll(snapshot).not.toBe(initial);
+    const shuffled = await snapshot();
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.hero-card')).toHaveCount(3);
+    await expect.poll(snapshot).not.toBe(shuffled);
+  });
+
+  test('用户页数据源面板显示默认多源片源与数量', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('.nav-item', { hasText: '用户' }).click();
+    const builtinRow = page.locator('.panel[aria-label="数据源管理"] .source-row').first();
+    await expect(builtinRow).toContainText(LIVE_FEED.source);
+    await expect(builtinRow).toContainText(`${LIVE_FEED.sources.length} 个接口`);
+    await expect(builtinRow).toContainText(`${LIVE_FEED.catalog.length} 部电视剧`);
   });
 });

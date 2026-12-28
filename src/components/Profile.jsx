@@ -78,10 +78,17 @@ export default function Profile({
   onAddSource,
   onClearHistory,
   onResetAppearance,
+  liveInfo,
 }) {
   const settings = sanitizeSettings(rawSettings);
   const palette = resolvePalette(settings);
   const enabledCount = 1 + sources.filter((source) => source.enabled !== false).length;
+  const liveReady = Boolean(liveInfo?.ready);
+  const liveUpdatedAt = liveInfo?.updatedAt ? new Date(liveInfo.updatedAt) : null;
+  const liveUpdatedLabel =
+    liveUpdatedAt && !Number.isNaN(liveUpdatedAt.getTime())
+      ? `${liveUpdatedAt.getMonth() + 1}月${liveUpdatedAt.getDate()}日 ${String(liveUpdatedAt.getHours()).padStart(2, '0')}:${String(liveUpdatedAt.getMinutes()).padStart(2, '0')}`
+      : '';
 
   const update = (patch) => onSettingsChange({ ...settings, ...patch });
 
@@ -337,12 +344,20 @@ export default function Profile({
               <Sparkles size={17} strokeWidth={2.2} />
             </span>
             <div className="source-row__main">
-              <span className="source-row__name">桃气演示片库</span>
+              <span className="source-row__name" title={liveReady ? liveInfo.api : undefined}>
+                {liveReady
+                  ? `${liveInfo.sourceName || '量子资源'} · ${liveInfo.sourceCount || 1} 个接口`
+                  : '桃气演示片库'}
+              </span>
               <span className="source-row__status">
-                内置 · {BUILTIN_SHOWS.length} 部好剧 · 无需配置
+                {liveReady
+                  ? `聚合电视剧片源 · ${liveInfo.count} 部电视剧${liveUpdatedLabel ? ` · 更新于 ${liveUpdatedLabel}` : ''}`
+                  : liveInfo?.error
+                    ? `默认片源暂不可用，已启用演示片库（${BUILTIN_SHOWS.length} 部）`
+                    : `内置 · ${BUILTIN_SHOWS.length} 部好剧 · 无需配置`}
               </span>
             </div>
-            <span className="source-badge">内置</span>
+            <span className="source-badge">{liveReady ? '默认' : '内置'}</span>
           </div>
 
           {sources.map((source) => {
@@ -455,7 +470,7 @@ export default function Profile({
           <Flower2 size={14} strokeWidth={2.3} />
         </span>
         <p>桃气 TV · v1.0.0</p>
-        <p>内置片库为演示内容，示例视频仅用于功能演示</p>
+        <p>片源来自公开采集接口，视频内容仅供学习与功能演示</p>
       </footer>
     </div>
   );

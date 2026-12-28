@@ -10,6 +10,8 @@ test.use({
 test.describe('桃气 TV 笔记本宽屏布局', () => {
   test('首页宽屏：头部单行、五列网格与悬浮导航', async ({ page }) => {
     await page.goto('/');
+    await page.locator('.home-header').waitFor();
+    await expect(page.locator('.hero-card')).toHaveCount(3);
 
     const positions = await page.evaluate(() => {
       const selectors = ['.home-top .brand', '.home-header .region-tabs', '.home-top__actions'];

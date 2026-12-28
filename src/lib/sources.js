@@ -1,4 +1,4 @@
-import { ALL_CATEGORY_LABELS, GENRE_CATEGORIES, REGION_CATEGORIES, hashString } from '../data/catalog';
+import { ALL_CATEGORY_LABELS, GENRE_CATEGORIES, REGION_CATEGORIES, hashString } from '../data/catalog.js';
 
 export const BUILTIN_SOURCE_NAME = '桃气演示片库';
 
@@ -6,7 +6,7 @@ const DIRECT_EXTENSIONS = ['.m3u8', '.mp4', '.webm', '.mov', '.m4v'];
 
 const REGION_SYNONYMS = [
   [/韩国|韩剧|korea/i, ['韩剧']],
-  [/中国|国产|大陆|内地|华语|china/i, ['国产剧']],
+  [/中国(?!台湾|香港|澳门)|国产|大陆|内地|华语|china/i, ['国产剧']],
   [/日本|日剧|japan/i, ['日剧']],
   [/美国|美剧|usa|america/i, ['美剧', '美国剧']],
   [/英国|英剧|uk|britain/i, ['英国剧']],
@@ -96,10 +96,15 @@ export function buildCmsUrl(sourceUrl) {
 
 function inferRegion(text) {
   const value = String(text ?? '');
-  if (/韩/.test(value)) return 'kr';
-  if (/中国|国产|大陆|内地|华语/.test(value)) return 'cn';
-  if (/日本|日剧|日影/.test(value)) return 'jp';
-  return 'other';
+  // 港台剧不归入国产剧；地区提示通常写在最前面，按最先出现的关键词判断
+  const hits = [
+    ['kr', value.search(/韩/)],
+    ['cn', value.search(/中国(?!台湾|香港|澳门)|国产|大陆|内地|华语/)],
+    ['jp', value.search(/日本|日剧|日影/)],
+  ].filter(([, index]) => index >= 0);
+  if (hits.length === 0) return 'other';
+  hits.sort((a, b) => a[1] - b[1]);
+  return hits[0][0];
 }
 
 function inferTags(text, region) {
@@ -116,6 +121,10 @@ function inferTags(text, region) {
     if (GENRE_CATEGORIES.includes(withSuffix)) tags.add(withSuffix);
     const withDrama = `${token}剧`;
     if (REGION_CATEGORIES.includes(withDrama)) tags.add(withDrama);
+    if (/动漫|动画/.test(token)) tags.add('动画片');
+    if (/纪录|记录/.test(token)) tags.add('纪录片');
+    if (/综艺|真人秀|脱口秀|晚会|喜剧竞演/.test(token)) tags.add('综艺片');
+    if (/少儿|儿童|亲子/.test(token)) tags.add('儿童片');
   });
 
   for (const [pattern, labels] of REGION_SYNONYMS) {
@@ -155,7 +164,10 @@ function createExternalShow({
   const region = inferRegion(`${regionHint ?? ''} ${tagsText ?? ''} ${cleanTitle}`);
   const tags = inferTags(`${regionHint ?? ''} ${tagsText ?? ''}`, region);
   const regionLabel = pickRegionLabel(tags, region);
-  const displayTags = Array.from(new Set([regionLabel, ...tags])).filter(Boolean);
+  const displayTags = Array.from(new Set([regionLabel, ...tags])).filter(
+    (tag) => tag && ALL_CATEGORY_LABELS.includes(tag),
+  );
+  const genreMoods = displayTags.filter((tag) => !REGION_CATEGORIES.includes(tag)).slice(0, 3);
   const epCount = Math.max(1, episodes.length);
   return {
     id: `ext-${source.id}-${rawId ?? hashString(`${cleanTitle}-${epCount}`)}`,
@@ -164,7 +176,7 @@ function createExternalShow({
     region,
     regionLabel,
     tags: displayTags,
-    moods: moods?.length ? moods : [source.name],
+    moods: moods?.length ? moods : genreMoods.length > 0 ? genreMoods : [regionLabel || source.name],
     year: Number(year) || new Date().getFullYear(),
     episodesCount: epCount,
     rating: Number(rating) > 10 ? Number((Number(rating) / 10).toFixed(1)) : Number(rating) || 0,
@@ -188,9 +200,11 @@ export function parseCmsPayload(payload, source) {
     const title = cleanText(item?.vod_name ?? item?.title);
     if (!title) return;
     const playGroups = String(item?.vod_play_url ?? '').split('$$$');
+    const playFroms = String(item?.vod_play_from ?? '').split('$$$');
     let episodes = [];
-    for (const group of playGroups) {
-      if (!group) continue;
+    let bestScore = -1;
+    playGroups.forEach((group, groupIndex) => {
+      if (!group) return;
       const parsed = group
         .split('#')
         .map((segment) => {
@@ -201,20 +215,33 @@ export function parseCmsPayload(payload, source) {
         })
         .filter(Boolean)
         .slice(0, 200);
-      if (parsed.length > 0) {
+      if (parsed.length === 0) return;
+      const from = String(playFroms[groupIndex] ?? '');
+      const m3u8Count = parsed.filter((ep) => /\.m3u8(\?|#|$)/i.test(ep.url)).length;
+      const httpsCount = parsed.filter((ep) => ep.url.startsWith('https://')).length;
+      let score = 0;
+      if (m3u8Count === parsed.length) score += 8;
+      else if (m3u8Count > 0) score += 4;
+      if (/m3u8/i.test(from)) score += 2;
+      if (httpsCount === parsed.length) score += 2;
+      if (score > bestScore) {
+        bestScore = score;
         episodes = parsed.map((ep, epIndex) => ({
           name: ep.name || `第${epIndex + 1}集`,
           url: ep.url,
         }));
-        break;
       }
-    }
+    });
     if (episodes.length === 0) {
       const single = sanitizePlayUrl(item?.vod_play_url || item?.url, base);
       if (single) episodes = [{ name: '正片', url: single }];
     }
     if (episodes.length === 0) return;
 
+    const classTokens = String(item?.vod_class ?? '')
+      .split(/[,，/、|｜\s]+/)
+      .map((token) => token.trim())
+      .filter(Boolean);
     items.push(
       createExternalShow({
         source,
@@ -228,6 +255,7 @@ export function parseCmsPayload(payload, source) {
         synopsis: item?.vod_blurb || item?.vod_content,
         episodes,
         poster: item?.vod_pic,
+        moods: classTokens.length > 0 ? classTokens.slice(0, 3) : undefined,
       }),
     );
   });

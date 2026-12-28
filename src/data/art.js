@@ -440,6 +440,15 @@ export function getBackdrop(show) {
   return backdropCache.get(key);
 }
 
+// 数据源提供的远程海报优先，加载失败时自动露出下层的本地插画背景
+export function getBackdropLayers(show) {
+  const fallback = getBackdrop(show);
+  if (show?.remotePoster && show.remotePoster !== fallback) {
+    return `url("${show.remotePoster}"), url("${fallback}")`;
+  }
+  return `url("${fallback}")`;
+}
+
 export function getArtMotif(show) {
   return resolveArt(show).motif;
 }
