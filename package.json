@@ -2,7 +2,7 @@
   "name": "peachy-tv",
   "private": true,
   "version": "1.0.0",
-  "description": "桃气 TV · 淡粉与淡蓝的移动端追剧视频播放器（PWA）",
+  "description": "张文力 TV · 淡粉与淡蓝的移动端追剧视频播放器（PWA）",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
