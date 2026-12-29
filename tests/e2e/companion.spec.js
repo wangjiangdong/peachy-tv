@@ -244,7 +244,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     expect(background).toContain('gradient');
 
     await page.locator('.entry-choice--video').click();
-    await expect(page.locator('.nav-item')).toHaveText(['首页', '分类', '用户']);
+    await expect(page.locator('.nav-item')).toHaveText(['首页', '电影', '分类', '用户']);
     const brandLogo = page.locator('.home-top .brand__logo');
     await expect(brandLogo).toBeVisible();
     await expect(brandLogo).toHaveAttribute('aria-label', 'ZWL');

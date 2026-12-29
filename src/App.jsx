@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Flower2, Home as HomeIcon, LayoutGrid, LoaderCircle, UserRound } from 'lucide-react';
+import { Check, Film, Flower2, Home as HomeIcon, LayoutGrid, LoaderCircle, UserRound } from 'lucide-react';
 import Home from './components/Home';
 import Category from './components/Category';
+import MoviePage from './components/MoviePage';
 import Profile from './components/Profile';
 import SearchOverlay from './components/SearchOverlay';
 import Detail from './components/Detail';
@@ -19,6 +20,7 @@ import {
   getResumeInfo,
 } from './data/catalog';
 import { LIVE_SOURCE_NAME, buildRegionGroups, loadLiveFeed } from './data/live';
+import { loadMovieFeed } from './data/movies';
 import {
   DEFAULT_SETTINGS,
   STORAGE_KEYS,
@@ -31,6 +33,7 @@ import { createSourceId, loadSource } from './lib/sources';
 
 const NAV_ITEMS = [
   { id: 'home', label: '首页', icon: HomeIcon },
+  { id: 'movie', label: '电影', icon: Film },
   { id: 'category', label: '分类', icon: LayoutGrid },
   { id: 'user', label: '用户', icon: UserRound },
 ];
@@ -61,8 +64,16 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [sourceStates, setSourceStates] = useState({});
   const [liveFeed, setLiveFeed] = useState({ status: 'loading', feed: null, error: null });
+  const [movieFeed, setMovieFeed] = useState({
+    status: 'loading',
+    movies: [],
+    sources: [],
+    updatedAt: '',
+    error: '',
+  });
   const sourceStatesRef = useRef(sourceStates);
   const toastTimerRef = useRef(null);
+  const movieRequestRef = useRef(0);
 
   sourceStatesRef.current = sourceStates;
 
@@ -120,6 +131,41 @@ export default function App() {
       showToast('默认片源加载失败，已切换到演示片库');
     }
   }, [liveFeed.status, showToast]);
+
+  const loadMovies = useCallback(() => {
+    const requestId = movieRequestRef.current + 1;
+    movieRequestRef.current = requestId;
+    setMovieFeed({ status: 'loading', movies: [], sources: [], updatedAt: '', error: '' });
+    loadMovieFeed()
+      .then((feed) => {
+        if (movieRequestRef.current !== requestId) return;
+        setMovieFeed({
+          status: 'ready',
+          movies: feed.movies,
+          sources: feed.sources,
+          updatedAt: feed.updatedAt,
+          error: '',
+        });
+      })
+      .catch((error) => {
+        if (movieRequestRef.current !== requestId) return;
+        setMovieFeed({
+          status: 'error',
+          movies: [],
+          sources: [],
+          updatedAt: '',
+          error: error?.message || '电影片库加载失败',
+        });
+      });
+  }, []);
+
+  // 电影片库快照在启动时并行加载，不阻塞视频首页
+  useEffect(() => {
+    loadMovies();
+    return () => {
+      movieRequestRef.current += 1;
+    };
+  }, [loadMovies]);
 
   const loadSourceById = useCallback(async (source, { force = false } = {}) => {
     const existing = sourceStatesRef.current[source.id];
@@ -202,7 +248,11 @@ export default function App() {
     () => [...baseShows, ...externalItems, ...searchShowList],
     [baseShows, externalItems, searchShowList],
   );
-  const showMap = useMemo(() => new Map(allShows.map((show) => [show.id, show])), [allShows]);
+  const movieShows = movieFeed.movies;
+  const showMap = useMemo(
+    () => new Map([...allShows, ...movieShows].map((show) => [show.id, show])),
+    [allShows, movieShows],
+  );
 
   const detailShow = detailId ? showMap.get(detailId) : null;
   const playerShow = player ? showMap.get(player.showId) : null;
@@ -512,6 +562,19 @@ export default function App() {
             onBackToEntry={handleBackToEntry}
           />
         ) : null}
+        {tab === 'movie' ? (
+          <MoviePage
+            movies={movieShows}
+            status={movieFeed.status}
+            error={movieFeed.error}
+            updatedAt={movieFeed.updatedAt}
+            sourceCount={movieFeed.sources.length}
+            onOpenShow={handleOpenShow}
+            onGoUser={handleGoUser}
+            onRetry={loadMovies}
+            onBackToEntry={handleBackToEntry}
+          />
+        ) : null}
         {tab === 'category' ? (
           <Category
             shows={allShows}
@@ -581,7 +644,7 @@ export default function App() {
           show={detailShow}
           progress={progress}
           isFavorite={Boolean(favorites[detailShow.id])}
-          allShows={allShows}
+          allShows={detailShow.region === 'movie' ? movieShows : allShows}
           onClose={handleCloseDetail}
           onPlay={handleDetailPlay}
           onToggleFavorite={handleToggleFavorite}
@@ -597,7 +660,7 @@ export default function App() {
           startAt={player.startAt}
           autoplayNext={settings.autoplay}
           isFavorite={Boolean(favorites[playerShow.id])}
-          allShows={allShows}
+          allShows={playerShow.region === 'movie' ? movieShows : allShows}
           onClose={handleClosePlayer}
           onSaveProgress={handleSaveProgress}
           onToggleFavorite={handleToggleFavorite}

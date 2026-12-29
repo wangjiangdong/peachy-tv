@@ -25,7 +25,7 @@ test.describe('ZWL 移动端冒烟测试', () => {
   test('首页：底部分区、三地区标签与下滑自动加载', async ({ page }) => {
     await openVideo(page);
 
-    await expect(page.locator('.nav-item')).toHaveText(['首页', '分类', '用户']);
+    await expect(page.locator('.nav-item')).toHaveText(['首页', '电影', '分类', '用户']);
     await expect(page.locator('.region-tab')).toHaveText(['韩国剧', '中国剧', '日本剧']);
     await expect(page.locator('.region-tab').first()).toHaveAttribute('aria-selected', 'true');
 
@@ -593,5 +593,98 @@ test.describe('ZWL 视频搜索直连妖狐影视接口', () => {
     await detail.locator('.detail-play').click();
     await expect(page.locator('.player-topbar__title')).toContainText('庆余年 第二季');
     await expect(page.locator('.player-topbar__title')).toContainText('妖狐影视');
+  });
+});
+
+test.describe('ZWL 电影按键与电影片库', () => {
+  test('底部「电影」按键进入电影片库，可按题材筛选并打开详情播放', async ({ page }) => {
+    const videoBuffer = fs.readFileSync(
+      path.resolve(process.cwd(), 'public', 'videos', 'flower.mp4'),
+    );
+    const moviesPayload = {
+      source: '多源电影',
+      updatedAt: '2026-12-29T00:00:00.000Z',
+      sources: [{ id: 'movie-test', name: '测试电影源', api: 'https://movie.test/api.php', count: 2 }],
+      movies: [
+        {
+          id: 'movie-test-1',
+          title: '星际电影测试',
+          subtitle: 'MOVIE ONE',
+          region: 'movie',
+          regionLabel: '电影',
+          tags: ['电影', '科幻片', '动作片'],
+          moods: ['科幻'],
+          year: 2026,
+          episodesCount: 1,
+          rating: 8.8,
+          synopsis: '电影测试简介一。',
+          source: 'movie-test',
+          sourceName: '测试电影源',
+          episodes: [{ name: '正片', url: 'https://media.test/movie-one.mp4' }],
+        },
+        {
+          id: 'movie-test-2',
+          title: '都市喜剧测试',
+          subtitle: 'MOVIE TWO',
+          region: 'movie',
+          regionLabel: '电影',
+          tags: ['电影', '喜剧片'],
+          moods: ['喜剧'],
+          year: 2025,
+          episodesCount: 1,
+          rating: 8.1,
+          synopsis: '电影测试简介二。',
+          source: 'movie-test',
+          sourceName: '测试电影源',
+          episodes: [{ name: '正片', url: 'https://media.test/movie-one.mp4' }],
+        },
+      ],
+    };
+    await page.route('**/live-feed/feed.json', (route) => route.abort());
+    await page.route('**/api.yaohud.cn/**', (route) => route.abort());
+    await page.route('**/live-movies/movies.json', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(moviesPayload),
+      }),
+    );
+    await page.route('**/media.test/movie-one.mp4', (route) =>
+      route.fulfill({ status: 200, contentType: 'video/mp4', body: videoBuffer }),
+    );
+
+    await openVideo(page);
+    await page.locator('.nav-item', { hasText: '电影' }).click();
+
+    const moviePage = page.locator('.movie-page');
+    await expect(moviePage).toBeVisible();
+    await expect(moviePage.locator('h1')).toHaveText('电影');
+    await expect(moviePage.locator('.show-card')).toHaveCount(2);
+    await expect(moviePage.locator('.page-head__stats')).toContainText('2 部电影');
+    await expect(moviePage.locator('.result-bar__text')).toContainText('部好电影');
+
+    await moviePage.locator('.chip', { hasText: '科幻片' }).click();
+    await expect(moviePage.locator('.show-card')).toHaveCount(1);
+    await expect(moviePage.locator('.show-card__title')).toHaveText('星际电影测试');
+    await expect(moviePage.locator('.result-bar__text')).toContainText('科幻片');
+
+    await moviePage.locator('.show-card').first().click();
+    const detail = page.locator('.detail-overlay');
+    await expect(detail).toBeVisible();
+    await expect(detail.locator('h1')).toHaveText('星际电影测试');
+    await expect(detail.locator('.meta-pill--accent')).toHaveText('电影');
+    await expect(detail.locator('.detail-source-note')).toContainText('测试电影源');
+
+    await detail.locator('.detail-play').click();
+    await page.waitForFunction(() => {
+      const video = document.querySelector('video');
+      return video && video.readyState >= 2 && !video.paused;
+    });
+    await expect(page.locator('.player-topbar__title')).toContainText('星际电影测试');
+
+    await page.locator('.player-topbar button[aria-label="返回详情"]').click();
+    await detail.locator('.detail-topbar button[aria-label="返回"]').click();
+    await moviePage.locator('.video-back').click();
+    await expect(page.locator('.entry-choice')).toHaveCount(3);
   });
 });

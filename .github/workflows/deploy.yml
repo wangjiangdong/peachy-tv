@@ -52,11 +52,11 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/live-feed/feed.json public/live-music/music.json
+          git add public/live-feed/feed.json public/live-music/music.json public/live-movies/movies.json
           if git diff --cached --quiet; then
             echo "资源快照没有变化，跳过提交"
           else
-            git commit -m "chore: 每周自动刷新影视与音乐资源快照 [skip ci]"
+            git commit -m "chore: 每周自动刷新影视、电影与音乐资源快照 [skip ci]"
             git push origin HEAD:main
           fi
 

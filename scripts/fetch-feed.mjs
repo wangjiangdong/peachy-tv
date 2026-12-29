@@ -6,6 +6,8 @@ import { parseCmsPayload, isYaohudDramaItem, parseYaohudYingshiDetail } from '..
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUTPUT_DIR = path.join(ROOT, 'public', 'live-feed');
 const OUTPUT_FILE = path.join(OUTPUT_DIR, 'feed.json');
+const MOVIE_OUTPUT_DIR = path.join(ROOT, 'public', 'live-movies');
+const MOVIE_OUTPUT_FILE = path.join(MOVIE_OUTPUT_DIR, 'movies.json');
 
 // 多源电视剧资源接口：只采集电视剧分类，过滤伦理/成人/短剧等无关内容
 const SOURCE_DEFINITIONS = [
@@ -75,6 +77,7 @@ const MAX_ALTERNATE_EPISODES = 40;
 const MAX_SOURCES = 24;
 const MAX_REGION_SHOWS = 100;
 const MAX_CATALOG_SHOWS = 900;
+const MAX_MOVIE_SHOWS = 300;
 const MAX_EPISODES = 120;
 const MAX_SYNOPSIS = 220;
 const REGION_PAGE_SIZE = 20;
@@ -496,14 +499,14 @@ function classifyClasses(classes) {
     }))
     .filter((item) => Number.isFinite(item.id) && item.name && !BLOCKED_CLASS_RE.test(item.name));
 
-  const pick = (pattern, exclude) =>
+  const pick = (pattern, exclude, limit = 2) =>
     Array.from(
       new Set(
         list
           .filter((item) => pattern.test(item.name) && !(exclude && exclude.test(item.name)))
           .map((item) => item.id),
       ),
-    ).slice(0, 2);
+    ).slice(0, limit);
 
   return {
     cn: pick(/国产剧|大陆剧|内地剧/),
@@ -513,6 +516,11 @@ function classifyClasses(classes) {
     other: pick(
       /欧美剧|美剧|美国剧|英国剧|港台剧|香港剧|港剧|台湾剧|台剧|泰国剧|泰剧|马泰剧|海外剧|新加坡剧/,
       /日韩/,
+    ),
+    movie: pick(
+      /^(动作片|喜剧片|爱情片|科幻片|恐怖片|惊悚片|犯罪片|战争片|剧情片|悬疑片|古装片|历史片|武侠片|传记片|音乐片|动画片|儿童片|灾难片|冒险片|奇幻片|家庭片|歌舞片)$/,
+      undefined,
+      4,
     ),
   };
 }
@@ -620,6 +628,20 @@ function slimShow(show) {
   };
 }
 
+const DRAMA_REGION_LABELS = new Set(['国产剧', '韩剧', '日剧', '美剧', '英剧', '其他']);
+
+// 电影条目使用固定的「电影」地区标签，并保留题材标签供电影页筛选
+function toMovieShow(show) {
+  if (!show) return null;
+  const genreTags = (show.tags || []).filter((tag) => !DRAMA_REGION_LABELS.has(tag));
+  return {
+    ...show,
+    region: 'movie',
+    regionLabel: '电影',
+    tags: ['电影', ...genreTags],
+  };
+}
+
 function matchesRegionBucket(show, key) {
   const label = REGION_LABELS[key];
   const hasLabel = show.regionLabel === label || (show.tags ?? []).includes(label);
@@ -646,6 +668,7 @@ async function collectFromSource(def, probed) {
   };
 
   const out = { kr: [], cn: [], jp: [], other: [] };
+  const movieOut = [];
 
   try {
     for (const key of ['kr', 'cn', 'jp']) {
@@ -675,6 +698,16 @@ async function collectFromSource(def, probed) {
       shows.forEach((show) => out.other.push(show));
       await sleep(150);
     }
+
+    for (const typeId of classMap.movie || []) {
+      const payload = await requestJson(
+        buildQuery(base, { ac: 'detail', t: typeId, pg: 1, pagesize: 20 }),
+        { timeoutMs: 12000, attempts: 2 },
+      ).catch(() => null);
+      const shows = payload && Array.isArray(payload.list) ? parseCmsPayload(payload, source) : [];
+      shows.forEach((show) => movieOut.push(show));
+      await sleep(150);
+    }
   } catch (error) {
     console.warn(`[fetch-feed] ${def.name} 部分分类获取失败：${error?.message || error}`);
   }
@@ -689,6 +722,7 @@ async function collectFromSource(def, probed) {
       jp: out.jp.map(slimShow).filter(Boolean),
       other: out.other.map(slimShow).filter(Boolean),
     },
+    movies: movieOut.map(slimShow).filter(Boolean).map(toMovieShow),
   };
 }
 
@@ -756,6 +790,9 @@ async function main() {
   const catalog = [];
   const catalogByTitle = new Map();
   const sourceStats = [];
+  const movieCatalog = [];
+  const movieByTitle = new Map();
+  const movieSourceStats = [];
 
   const attachAlternate = (target, show) => {
     if (!target || show.source === target.source) return false;
@@ -819,6 +856,29 @@ async function main() {
       const registered = registerShow(show);
       if (registered.added || registered.attached) contributed += 1;
     });
+    let movieContributed = 0;
+    (result.movies || []).forEach((movie) => {
+      const titleKey = normalizeTitle(movie.title);
+      if (!titleKey) return;
+      const existingMovie = movieByTitle.get(titleKey);
+      if (existingMovie) {
+        if (attachAlternate(existingMovie, movie)) movieContributed += 1;
+        return;
+      }
+      if (movieCatalog.length >= MAX_MOVIE_SHOWS) return;
+      movieByTitle.set(titleKey, movie);
+      movieCatalog.push(movie);
+      movieContributed += 1;
+    });
+    if (movieContributed > 0) {
+      movieSourceStats.push({
+        id: result.id,
+        name: result.name,
+        api: result.base,
+        count: movieContributed,
+      });
+      console.log(`[fetch-feed] ${result.name}：电影入选 ${movieContributed} 部`);
+    }
     if (contributed > 0) {
       sourceStats.push({
         id: result.id,
@@ -869,6 +929,24 @@ async function main() {
   console.log(
     `[fetch-feed] 快照已生成：韩剧 ${regions.kr.length} / 国产剧 ${regions.cn.length} / 日剧 ${regions.jp.length} / 全部电视剧 ${catalog.length} 部，聚合 ${sourceStats.length} 个接口，共 ${sizeKb} KB`,
   );
+
+  if (movieCatalog.length > 0) {
+    const movieFeed = {
+      source: '多源电影',
+      updatedAt: new Date().toISOString(),
+      sources: movieSourceStats,
+      counts: { movies: movieCatalog.length },
+      movies: movieCatalog,
+    };
+    fs.mkdirSync(MOVIE_OUTPUT_DIR, { recursive: true });
+    fs.writeFileSync(MOVIE_OUTPUT_FILE, JSON.stringify(movieFeed));
+    const movieSizeKb = (fs.statSync(MOVIE_OUTPUT_FILE).size / 1024).toFixed(0);
+    console.log(
+      `[fetch-feed] 电影快照已生成：${movieCatalog.length} 部电影，聚合 ${movieSourceStats.length} 个接口，共 ${movieSizeKb} KB`,
+    );
+  } else {
+    console.warn('[fetch-feed] 本次没有采集到电影，保留仓库内已有电影快照');
+  }
 }
 
 main().catch((error) => {

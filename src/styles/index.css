@@ -1285,7 +1285,7 @@ p {
 
 .bottom-nav__inner {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 4px;
   height: 62px;
   padding: 6px;
@@ -2535,6 +2535,45 @@ p {
   color: var(--ink);
   font-size: 11px;
   font-weight: 650;
+}
+
+/* ---------- Movie page ---------- */
+
+.movie-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 26px 20px;
+  padding: 26px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card, 22px);
+  background: var(--glass-strong);
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+  box-shadow: var(--shadow-soft);
+}
+
+.chip__count {
+  margin-left: 5px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.chip.is-active .chip__count {
+  color: inherit;
+  opacity: 0.75;
+}
+
+.movie-page .movie-filter {
+  margin-bottom: 4px;
+}
+
+.movie-source-note {
+  margin-top: 6px;
 }
 
 .search-result.is-loading {
