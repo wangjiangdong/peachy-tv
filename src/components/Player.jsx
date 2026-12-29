@@ -715,6 +715,7 @@ export default function Player({
                       onChange={handleSeekChange}
                       onPointerDown={holdControls}
                       onPointerUp={wakeControls}
+                      onPointerCancel={wakeControls}
                       onTouchEnd={wakeControls}
                       aria-label="播放进度"
                       aria-valuetext={`${formatTime(currentTime)} / ${formatTime(duration)}`}

@@ -424,6 +424,14 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
+  const handleEntrySelect = useCallback((next) => {
+    if (next === 'video') {
+      setTab('home');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    setScreen(next);
+  }, []);
+
   const rootProps = {
     'data-mode': settings.mode,
     'data-pattern': settings.pattern,
@@ -433,7 +441,7 @@ export default function App() {
   if (screen === 'entry') {
     return (
       <div className="app app--entry" {...rootProps}>
-        <EntryScreen onSelect={setScreen} />
+        <EntryScreen onSelect={handleEntrySelect} />
       </div>
     );
   }
@@ -492,10 +500,16 @@ export default function App() {
             onOpenSearch={handleOpenSearch}
             externalItems={externalItems}
             regionGroups={regionGroups}
+            onBackToEntry={handleBackToEntry}
           />
         ) : null}
         {tab === 'category' ? (
-          <Category shows={allShows} onOpenShow={handleOpenShow} onGoUser={handleGoUser} />
+          <Category
+            shows={allShows}
+            onOpenShow={handleOpenShow}
+            onGoUser={handleGoUser}
+            onBackToEntry={handleBackToEntry}
+          />
         ) : null}
         {tab === 'user' ? (
           <Profile

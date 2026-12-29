@@ -11,11 +11,13 @@ import {
   MessagesSquare,
   RefreshCw,
   Trash2,
+  Volume2,
   X,
 } from 'lucide-react';
 import CartoonCharacter from './CartoonCharacter';
 import ZwlLogo from '../ZwlLogo';
 import { DIALECTS, getDialect, pickDialectLine } from '../../data/dialects';
+import { speakDialectText, stopSpeaking } from '../../lib/speech';
 import {
   RECORD_DB_NAME,
   RECORD_STORE_NAME,
@@ -87,6 +89,7 @@ export default function RecordApp({ onBack }) {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
+  const [speakingId, setSpeakingId] = useState(null);
   const timersRef = useRef({});
 
   const activeMeta = useMemo(
@@ -123,8 +126,39 @@ export default function RecordApp({ onBack }) {
   useEffect(
     () => () => {
       Object.values(timersRef.current).forEach((timer) => clearTimeout(timer));
+      stopSpeaking();
     },
     [],
+  );
+
+  const stopSpeech = useCallback(() => {
+    stopSpeaking();
+    setSpeakingId(null);
+  }, []);
+
+  const handleSpeak = useCallback(
+    (text, speechDialectId, key) => {
+      const content = String(text ?? '').trim();
+      if (!content) return;
+      if (speakingId === key) {
+        stopSpeaking();
+        setSpeakingId(null);
+        return;
+      }
+      setSpeakingId(key);
+      const started = speakDialectText(content, {
+        dialectId: speechDialectId,
+        onEnd: () => setSpeakingId((current) => (current === key ? null : current)),
+      });
+      if (!started) {
+        setSpeakingId((current) => (current === key ? null : current));
+        setBubbles((prev) => ({
+          ...prev,
+          angel: '当前设备不支持朗读，换用 Edge / Chrome 浏览器试试～',
+        }));
+      }
+    },
+    [speakingId],
   );
 
   const setPose = useCallback((id, expression, action) => {
@@ -147,6 +181,8 @@ export default function RecordApp({ onBack }) {
     (id) => {
       const meta = CHARACTERS.find((item) => item.id === id);
       if (!meta) return;
+      stopSpeaking();
+      setSpeakingId(null);
       setBubbles((prev) => ({ ...prev, [id]: meta.clickLine }));
       setPose(id, meta.clickExpression, meta.clickAction);
       setActiveId(id);
@@ -160,6 +196,8 @@ export default function RecordApp({ onBack }) {
 
   const closeSheet = useCallback(() => {
     if (saving) return;
+    stopSpeaking();
+    setSpeakingId(null);
     setActiveId(null);
     setError('');
     setSaved(false);
@@ -167,6 +205,7 @@ export default function RecordApp({ onBack }) {
 
   const selectDialect = (nextId) => {
     if (!activeId) return;
+    stopSpeech();
     setDialectId(nextId);
     setDraft(pickDialectLine({ dialectId: nextId, target: activeId }));
     setError('');
@@ -174,6 +213,7 @@ export default function RecordApp({ onBack }) {
 
   const refreshLine = () => {
     if (!activeId) return;
+    stopSpeech();
     setDraft(pickDialectLine({ dialectId, target: activeId, previous: draft.trim() }));
     setError('');
   };
@@ -208,6 +248,7 @@ export default function RecordApp({ onBack }) {
 
   const handleAgain = () => {
     if (!activeId) return;
+    stopSpeech();
     setSaved(false);
     setError('');
     setDraft(pickDialectLine({ dialectId, target: activeId }));
@@ -270,7 +311,7 @@ export default function RecordApp({ onBack }) {
           <p className="record-kicker">ZWL ROAST · DATABASE</p>
           <h1>今天想用哪句方言骂人？</h1>
           <p>
-            选一种方言，让天使娘或恶魔娘替你开骂；写好的句子会存进数据库，想翻旧账随时来看。
+            选一种方言，让天使娘或恶魔娘替你开骂；点句子就能朗读，写好的句子会存进数据库，想翻旧账随时来看。
           </p>
         </section>
 
@@ -382,7 +423,17 @@ export default function RecordApp({ onBack }) {
                       </span>
                       <span>{item.time}</span>
                     </div>
-                    <p>{item.content}</p>
+                    <button
+                      type="button"
+                      className={`record-history__speak ${speakingId === item.id ? 'is-speaking' : ''}`}
+                      onClick={() => handleSpeak(item.content, item.dialectId, item.id)}
+                      aria-label={`朗读这条${item.dialect}方言记录：${item.content}`}
+                      title="点击朗读"
+                      data-speaking={speakingId === item.id ? 'true' : undefined}
+                    >
+                      <span className="record-history__say">{item.content}</span>
+                      <Volume2 size={14} aria-hidden="true" className="record-history__say-icon" />
+                    </button>
                     <div className="record-history__foot">
                       <span className="record-history__tag">
                         <Database size={11} aria-hidden="true" /> 已存入数据库 · {item.style}
@@ -446,7 +497,18 @@ export default function RecordApp({ onBack }) {
                 <p>
                   {activeMeta.name}用「{activeDialect.name}」骂了一句，已经保存到数据库。
                 </p>
-                <p className="record-saved__quote">「{draft.trim()}」</p>
+                <p className="record-saved__quote">
+                  <button
+                    type="button"
+                    className={`record-saved__speak ${speakingId === 'saved' ? 'is-speaking' : ''}`}
+                    onClick={() => handleSpeak(draft, dialectId, 'saved')}
+                    aria-label="点击朗读这句方言"
+                    title="点击朗读"
+                  >
+                    <span>「{draft.trim()}」</span>
+                    <Volume2 size={14} aria-hidden="true" />
+                  </button>
+                </p>
                 <div className="record-sent__db">
                   <Database size={13} aria-hidden="true" /> IndexedDB · {RECORD_DB_NAME} /{' '}
                   {RECORD_STORE_NAME}
@@ -463,7 +525,7 @@ export default function RecordApp({ onBack }) {
             ) : (
               <form className="record-form" onSubmit={handleSubmit}>
                 <p className="record-sheet__hint">
-                  {activeMeta.prompt} 挑个方言，不满意就点「换一句」或者直接改字。
+                  {activeMeta.prompt} 挑个方言，不满意就点「换一句」、直接改字，或点「朗读」听它念出来。
                 </p>
 
                 <div className="dialect-section">
@@ -525,6 +587,17 @@ export default function RecordApp({ onBack }) {
                     disabled={saving}
                   >
                     <RefreshCw size={12} aria-hidden="true" /> 换一句
+                  </button>
+                  <button
+                    type="button"
+                    className={`record-speak ${speakingId === 'draft' ? 'is-speaking' : ''}`}
+                    onClick={() => handleSpeak(draft, dialectId, 'draft')}
+                    disabled={saving || !draft.trim()}
+                    aria-label="朗读这句方言"
+                    title="朗读这句方言"
+                  >
+                    <Volume2 size={12} aria-hidden="true" />{' '}
+                    {speakingId === 'draft' ? '停止朗读' : '朗读'}
                   </button>
                 </div>
 

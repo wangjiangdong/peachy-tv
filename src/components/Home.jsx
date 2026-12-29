@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ChevronDown,
   Flower2,
   LoaderCircle,
@@ -54,6 +55,7 @@ export default function Home({
   onOpenSearch,
   externalItems,
   regionGroups,
+  onBackToEntry,
 }) {
   const tab = getRegionTab(region);
   const featured = useMemo(() => getFeaturedShows(region, seed, regionGroups), [region, seed, regionGroups]);
@@ -142,17 +144,31 @@ export default function Home({
     <div className="page home-page">
       <header className="home-header">
         <div className="home-top">
-          <button
-            type="button"
-            className="brand"
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            aria-label="ZWL"
-          >
-            <span className="brand__mark" aria-hidden="true">
-              <Flower2 size={18} strokeWidth={2.3} />
-            </span>
-            <ZwlLogo className="brand__logo" />
-          </button>
+          <div className="home-top__lead">
+            {onBackToEntry ? (
+              <button
+                type="button"
+                className="video-back"
+                onClick={onBackToEntry}
+                aria-label="返回主页"
+                title="返回主页"
+              >
+                <ArrowLeft size={16} strokeWidth={2.3} aria-hidden="true" />
+                <span>返回</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="brand"
+              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+              aria-label="ZWL"
+            >
+              <span className="brand__mark" aria-hidden="true">
+                <Flower2 size={18} strokeWidth={2.3} />
+              </span>
+              <ZwlLogo className="brand__logo" />
+            </button>
+          </div>
           <div className="home-top__actions">
             <button
               type="button"

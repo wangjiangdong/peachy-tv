@@ -42,6 +42,7 @@ import {
   saveRecord,
   updateRecord,
 } from '../src/lib/recordDb';
+import { isSpeechSupported, speakDialectText, stopSpeaking } from '../src/lib/speech';
 import { STORAGE_KEYS } from '../src/lib/theme';
 
 describe('ZWL：入口页卡通素材', () => {
@@ -70,18 +71,28 @@ describe('ZWL：入口页卡通素材', () => {
 });
 
 describe('ZWL：方言骂人语料', () => {
-  it('提供 10 种方言，每种都有绵里藏针与火力全开各 3 句', () => {
-    expect(DIALECTS).toHaveLength(10);
+  it('提供 11 种方言（含重庆话），每种方言至少 200 条，四川话和重庆话各 600 条', () => {
+    expect(DIALECTS).toHaveLength(11);
     expect(DEFAULT_DIALECT_ID).toBe(DIALECTS[0].id);
-    expect(new Set(DIALECTS.map((item) => item.id)).size).toBe(10);
-    expect(new Set(DIALECTS.map((item) => item.name)).size).toBe(10);
+    expect(new Set(DIALECTS.map((item) => item.id)).size).toBe(11);
+    expect(new Set(DIALECTS.map((item) => item.name)).size).toBe(11);
+    expect(DIALECTS.map((item) => item.name)).toEqual(
+      expect.arrayContaining(['四川话', '重庆话', '东北话', '广东话', '河南话', '陕西话', '天津话', '上海话', '湖南话', '北京话', '山东话']),
+    );
+    const chongqing = DIALECTS.find((item) => item.id === 'chongqing');
+    expect(chongqing).toMatchObject({ name: '重庆话' });
+    const bigIds = new Set(['sichuan', 'chongqing']);
     DIALECTS.forEach((dialect) => {
       expect(dialect.name).toBeTruthy();
       expect(dialect.region).toBeTruthy();
       expect(dialect.hint).toBeTruthy();
       expect(dialect.color).toMatch(/^#[0-9a-f]{6}$/i);
-      expect(dialect.soft.length).toBeGreaterThanOrEqual(3);
-      expect(dialect.sharp.length).toBeGreaterThanOrEqual(3);
+      const isBig = bigIds.has(dialect.id);
+      expect(dialect.soft).toHaveLength(isBig ? 300 : 100);
+      expect(dialect.sharp).toHaveLength(isBig ? 300 : 100);
+      const total = dialect.soft.length + dialect.sharp.length;
+      expect(total).toBe(isBig ? 600 : 200);
+      expect(total).toBeGreaterThanOrEqual(isBig ? 600 : 200);
       expect(new Set(dialect.soft).size).toBe(dialect.soft.length);
       expect(new Set(dialect.sharp).size).toBe(dialect.sharp.length);
       [...dialect.soft, ...dialect.sharp].forEach((line) => {
@@ -93,6 +104,7 @@ describe('ZWL：方言骂人语料', () => {
   it('按角色取句子，未知方言回退到默认方言', () => {
     expect(getDialect('missing').id).toBe(DEFAULT_DIALECT_ID);
     expect(getDialect('guangdong').name).toBe('广东话');
+    expect(getDialect('chongqing').name).toBe('重庆话');
     expect(getDialectLines('sichuan', 'angel')).toEqual(getDialect('sichuan').soft);
     expect(getDialectLines('sichuan', 'demon')).toEqual(getDialect('sichuan').sharp);
     expect(getDialectLines('missing', 'demon')).toEqual(DIALECTS[0].sharp);
@@ -369,5 +381,119 @@ describe('ZWL：方言记录数据库', () => {
       'zwl-dialect-20261228-0905.txt',
     );
     expect(RECORD_FALLBACK_KEY).toBe('peachy.v1.records.db');
+  });
+});
+
+describe('ZWL：方言朗读', () => {
+  const withSpeechEnv = async (run) => {
+    const previousWindow = globalThis.window;
+    const previousUtterance = globalThis.SpeechSynthesisUtterance;
+    const spoken = [];
+    let cancelled = 0;
+    let voices = [];
+    globalThis.window = {
+      speechSynthesis: {
+        speak(utterance) {
+          spoken.push(utterance);
+        },
+        cancel() {
+          cancelled += 1;
+        },
+        getVoices() {
+          return voices;
+        },
+      },
+    };
+    globalThis.SpeechSynthesisUtterance = class {
+      constructor(text) {
+        this.text = text;
+        this.lang = '';
+        this.voice = null;
+        this.rate = 1;
+        this.pitch = 1;
+        this.volume = 1;
+      }
+    };
+    try {
+      await run({
+        spoken,
+        getCancelled: () => cancelled,
+        setVoices: (next) => {
+          voices = next;
+        },
+      });
+    } finally {
+      if (typeof previousWindow === 'undefined') delete globalThis.window;
+      else globalThis.window = previousWindow;
+      if (typeof previousUtterance === 'undefined') delete globalThis.SpeechSynthesisUtterance;
+      else globalThis.SpeechSynthesisUtterance = previousUtterance;
+    }
+  };
+
+  it('不支持语音合成时安全返回 false', () => {
+    expect(isSpeechSupported()).toBe(false);
+    expect(speakDialectText('你个瓜娃子')).toBe(false);
+    expect(stopSpeaking()).toBe(false);
+  });
+
+  it('用中文语音朗读句子，优先匹配方言语言，并触发开始 / 结束回调', async () => {
+    await withSpeechEnv(async ({ spoken, getCancelled, setVoices }) => {
+      let started = 0;
+      let ended = 0;
+      setVoices([
+        { name: 'English Voice', lang: 'en-US' },
+        { name: 'Mandarin Voice', lang: 'zh-CN' },
+        { name: 'Cantonese Voice', lang: 'zh-HK' },
+      ]);
+      expect(isSpeechSupported()).toBe(true);
+      expect(speakDialectText('   ')).toBe(false);
+
+      expect(
+        speakDialectText('你个瓜娃子，脑壳里装的是豆花儿迈', {
+          dialectId: 'sichuan',
+          onStart: () => {
+            started += 1;
+          },
+          onEnd: () => {
+            ended += 1;
+          },
+        }),
+      ).toBe(true);
+      expect(spoken).toHaveLength(1);
+      expect(spoken[0].text).toBe('你个瓜娃子，脑壳里装的是豆花儿迈');
+      expect(spoken[0].lang).toBe('zh-CN');
+      expect(spoken[0].voice.name).toBe('Mandarin Voice');
+      expect(getCancelled()).toBe(1);
+      spoken[0].onstart();
+      expect(started).toBe(1);
+      spoken[0].onend();
+      expect(ended).toBe(1);
+
+      expect(
+        speakDialectText('成日喺度讲废话', {
+          dialectId: 'guangdong',
+          onEnd: () => {
+            ended += 1;
+          },
+        }),
+      ).toBe(true);
+      expect(spoken[1].lang).toBe('zh-HK');
+      expect(spoken[1].voice.name).toBe('Cantonese Voice');
+      expect(getCancelled()).toBe(2);
+      spoken[1].onerror();
+      expect(ended).toBe(2);
+
+      expect(stopSpeaking()).toBe(true);
+      expect(getCancelled()).toBe(3);
+    });
+  });
+
+  it('没有中文语音时仍可朗读并回退到默认语音', async () => {
+    await withSpeechEnv(async ({ spoken, setVoices }) => {
+      setVoices([{ name: 'English Voice', lang: 'en-US' }]);
+      expect(speakDialectText('你个宝器', { dialectId: 'chongqing' })).toBe(true);
+      expect(spoken[0].lang).toBe('zh-CN');
+      expect(spoken[0].voice).toBeNull();
+    });
   });
 });

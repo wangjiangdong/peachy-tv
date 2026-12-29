@@ -170,6 +170,68 @@ test.describe('ZWL 移动端冒烟测试', () => {
     await expect(page.locator('section[aria-label="继续观看"]')).toBeVisible();
   });
 
+  test('视频页：返回主页按钮与可拖动进度条', async ({ page }) => {
+    await openVideo(page);
+    const homeBack = page.locator('.video-back[aria-label="返回主页"]').first();
+    await expect(homeBack).toBeVisible();
+    await expect(homeBack).toContainText('返回');
+    await homeBack.click();
+    await expect(page.locator('.entry-choice')).toHaveCount(3);
+    await expect(page.locator('.entry-choice__label')).toHaveText(['视频', '游戏', '记录']);
+
+    await page.locator('.entry-choice--video').click();
+    await page.locator('.nav-item', { hasText: '分类' }).click();
+    await expect(page.locator('.category-page')).toBeVisible();
+    const categoryBack = page.locator('.category-page .video-back[aria-label="返回主页"]');
+    await expect(categoryBack).toBeVisible();
+    await categoryBack.click();
+    await expect(page.locator('.entry-choice')).toHaveCount(3);
+
+    await page.locator('.entry-choice--video').click();
+    await page.locator('.section--feed .show-card').first().click();
+    await page.locator('.detail-overlay .detail-play').click();
+    await page.waitForFunction(() => {
+      const video = document.querySelector('video');
+      return video && video.readyState >= 2 && !video.paused;
+    });
+    if ((await page.locator('.video-wrap.show-controls').count()) === 0) {
+      await page.locator('video').click({ position: { x: 320, y: 40 } });
+      await expect(page.locator('.video-wrap.show-controls')).toHaveCount(1);
+    }
+    await page.locator('.video-controls .vbtn--play').click();
+    await page.waitForFunction(() => document.querySelector('video')?.paused === true);
+
+    const seekWrap = page.locator('.seek-wrap');
+    const range = page.locator('.seek-wrap input[type="range"]');
+    expect(await seekWrap.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('auto');
+    expect(await range.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('auto');
+    const duration = await page.evaluate(() => document.querySelector('video').duration);
+    expect(duration).toBeGreaterThan(1);
+
+    // 用鼠标按住滑条从 15% 拖到 65%
+    const box = await range.boundingBox();
+    expect(box).not.toBeNull();
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width * 0.15, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.65, y, { steps: 10 });
+    await page.mouse.up();
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const video = document.querySelector('video');
+          return video && video.duration > 0 ? video.currentTime / video.duration : 0;
+        }),
+      )
+      .toBeGreaterThan(0.5);
+    const moved = await page.evaluate(() => {
+      const video = document.querySelector('video');
+      return { currentTime: video.currentTime, duration: video.duration };
+    });
+    expect(moved.currentTime).toBeGreaterThan(moved.duration * 0.5);
+    await expect(page.locator('.video-wrap.show-controls')).toHaveCount(1);
+  });
+
   test('用户：外观设置持久化与数据源添加校验', async ({ page }) => {
     await openVideo(page);
     await page.locator('.nav-item', { hasText: '用户' }).click();

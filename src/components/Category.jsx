@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Database, SearchX, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, Database, SearchX, X } from 'lucide-react';
 import ShowCard from './ShowCard';
 import {
   ALL_CATEGORY_LABELS,
@@ -23,7 +23,7 @@ function FilterChip({ label, active, onClick }) {
   );
 }
 
-export default function Category({ shows, onOpenShow, onGoUser }) {
+export default function Category({ shows, onOpenShow, onGoUser, onBackToEntry }) {
   const [regionLabel, setRegionLabel] = useState('');
   const [genre, setGenre] = useState('');
   const [expanded, setExpanded] = useState(false);
@@ -57,7 +57,21 @@ export default function Category({ shows, onOpenShow, onGoUser }) {
   return (
     <div className="page category-page">
       <header className="page-head">
-        <span className="page-kicker">EXPLORE · 分类片库</span>
+        <div className="page-head__top">
+          {onBackToEntry ? (
+            <button
+              type="button"
+              className="video-back"
+              onClick={onBackToEntry}
+              aria-label="返回主页"
+              title="返回主页"
+            >
+              <ArrowLeft size={16} strokeWidth={2.3} aria-hidden="true" />
+              <span>返回</span>
+            </button>
+          ) : null}
+          <span className="page-kicker">EXPLORE · 分类片库</span>
+        </div>
         <h1>分类</h1>
         <p>按地区和题材，找到今晚想看的那一部。</p>
         <div className="page-head__stats">

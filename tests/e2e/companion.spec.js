@@ -282,7 +282,8 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     let sheet = page.locator('.record-sheet');
     await expect(sheet).toBeVisible();
     await expect(sheet.locator('h2')).toContainText('找天使娘方言骂人');
-    await expect(sheet.locator('.dialect-chip')).toHaveCount(10);
+    await expect(sheet.locator('.dialect-chip')).toHaveCount(11);
+    await expect(sheet.locator('.dialect-chip', { hasText: '重庆话' })).toHaveCount(1);
     await expect(sheet.locator('.dialect-chip', { hasText: '四川话' })).toHaveAttribute(
       'aria-checked',
       'true',
@@ -483,5 +484,93 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     });
     const legacy = await page.evaluate(() => localStorage.getItem('peachy.v1.records'));
     expect(legacy).toBeNull();
+  });
+
+  test('记录页：四川话 / 重庆话语料充足，点击句子或按钮可以朗读', async ({ page }) => {
+    await page.addInitScript(() => {
+      const state = { spoken: [], cancelled: 0 };
+      window.__speechState = state;
+      const speak = (utterance) => {
+        state.spoken.push({ text: utterance.text, lang: utterance.lang });
+        if (typeof utterance.onstart === 'function') utterance.onstart();
+        setTimeout(() => {
+          if (typeof utterance.onend === 'function') utterance.onend();
+        }, 250);
+      };
+      const cancel = () => {
+        state.cancelled += 1;
+      };
+      const getVoices = () => [];
+      const fakeSynth = { speak, cancel, getVoices, speaking: false, pending: false, paused: false };
+      try {
+        Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: fakeSynth });
+      } catch {
+        const synth = window.speechSynthesis;
+        if (synth) {
+          for (const [key, value] of [
+            ['speak', speak],
+            ['cancel', cancel],
+            ['getVoices', getVoices],
+          ]) {
+            try {
+              Object.defineProperty(synth, key, { configurable: true, value });
+            } catch {
+              // 忽略无法覆盖的环境
+            }
+          }
+        }
+      }
+      if (typeof window.SpeechSynthesisUtterance !== 'function') {
+        window.SpeechSynthesisUtterance = class {
+          constructor(text) {
+            this.text = text;
+            this.lang = '';
+            this.voice = null;
+            this.rate = 1;
+            this.pitch = 1;
+            this.volume = 1;
+          }
+        };
+      }
+    });
+    await page.goto('/');
+    await page.locator('.entry-choice--record').click();
+    await page.locator('.record-card--angel .record-write-btn').click();
+    const sheet = page.locator('.record-sheet');
+    await expect(sheet.locator('.dialect-chip')).toHaveCount(11);
+
+    // 四川话 / 重庆话语料阅读：切换方言后句子不同，且可以点「朗读」
+    await sheet.locator('.dialect-chip', { hasText: '重庆话' }).click();
+    const chongqingLine = await sheet.locator('#record-input').inputValue();
+    expect(chongqingLine.length).toBeGreaterThan(4);
+    await sheet.locator('.record-speak').click();
+    await expect
+      .poll(() => page.evaluate(() => window.__speechState.spoken.at(-1)?.text))
+      .toBe(chongqingLine);
+    const firstSpeech = await page.evaluate(() => window.__speechState.spoken.at(-1));
+    expect(firstSpeech.lang).toBe('zh-CN');
+
+    const customLine = '重庆崽儿说话就是巴适，莫在这儿跟我两个装神';
+    await sheet.locator('#record-input').fill(customLine);
+    await sheet.locator('.record-form .record-primary').click();
+    await expect(sheet.locator('.record-saved')).toBeVisible();
+    await sheet.locator('.record-saved__speak').click();
+    await expect
+      .poll(() => page.evaluate(() => window.__speechState.spoken.at(-1)?.text))
+      .toBe(customLine);
+    await sheet.locator('.record-sent__actions .record-primary').click();
+
+    // 数据库列表里点击句子也能朗读
+    const item = page.locator('.record-history__item');
+    await expect(item).toContainText(customLine);
+    await expect(item).toHaveAttribute('data-dialect', 'chongqing');
+    const beforeCount = await page.evaluate(() => window.__speechState.spoken.length);
+    await item.locator('.record-history__speak').click();
+    await expect
+      .poll(() => page.evaluate(() => window.__speechState.spoken.length))
+      .toBe(beforeCount + 1);
+    const lastSpeech = await page.evaluate(() => window.__speechState.spoken.at(-1));
+    expect(lastSpeech.text).toBe(customLine);
+    expect(lastSpeech.lang).toBe('zh-CN');
   });
 });
