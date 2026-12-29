@@ -57,7 +57,7 @@ describe('ZWL：入口页卡通素材', () => {
     expect(getHair('missing').id).toBe(HAIR_STYLES[0].id);
     expect(getHair('curly').name).toBeTruthy();
     expect(getOutfit('missing').id).toBe(OUTFITS[0].id);
-    expect(getOutfit('angelGown').desc).toContain('绵里藏针');
+    expect(getOutfit('angelGown').desc).toContain('温柔治愈');
     expect(getOutfit('demonGown').desc).toContain('火力全开');
     expect(getOutfit('demonGown').id).toBe('demonGown');
   });
@@ -70,7 +70,7 @@ describe('ZWL：入口页卡通素材', () => {
   });
 });
 
-describe('ZWL：方言骂人语料', () => {
+describe('ZWL：方言安慰与骂人语料', () => {
   it('提供 11 种方言（含重庆话），每种方言至少 200 条，四川话和重庆话各 600 条', () => {
     expect(DIALECTS).toHaveLength(11);
     expect(DEFAULT_DIALECT_ID).toBe(DIALECTS[0].id);
@@ -95,10 +95,35 @@ describe('ZWL：方言骂人语料', () => {
       expect(total).toBeGreaterThanOrEqual(isBig ? 600 : 200);
       expect(new Set(dialect.soft).size).toBe(dialect.soft.length);
       expect(new Set(dialect.sharp).size).toBe(dialect.sharp.length);
+      // 天使娘的安慰语与恶魔娘的骂人话不能混在一起
+      const overlap = dialect.soft.filter((line) => dialect.sharp.includes(line));
+      expect(overlap).toHaveLength(0);
       [...dialect.soft, ...dialect.sharp].forEach((line) => {
         expect(line.trim().length).toBeGreaterThan(4);
       });
     });
+  });
+
+  it('天使娘是安慰人的话，恶魔娘是骂人的话，且川渝骂人话至少 300 条不重复', () => {
+    const comfortPattern = /慢慢|歇|陪|别|莫|甭|嫑|勿|唔使|唔好|抱|缓|值得|站你|站您|站额|你这边|您这边|有我在|有事|听我|听额|听您|听侬|听俺|锡住|喝口|饮杯|热茶|热汤|顺顺气|定下神|定定神|倒倒|倒一倒|摆出来|讲出来|念叨|熬过去|够好|做得好|做得|得叻|巴适|雄起|扛|撑|我哋|唔开心|不痛快|委屈|憋屈|心里|抖下|靠到|莫硬撑|出嚟|乜都|好好|稳住|没得问题/;
+    const scoldPattern = /瓜娃子|宝器|开腔|丢人|消停|害臊|损色|拉倒|收声|熄火|瞎胡闹|长点心|耍嘴皮子|瞎掰|瓣蒜|白话|打住|胡然|胡咧咧|戆度|捣浆糊|拎不清|献世|发噏风|扮晒嘢|搓把子|丢人现眼|歇菜|逗闷子|咋咋呼呼|看扁|大尾巴狼|幺蛾子|忽悠|吹上天|冒皮皮|假打|灯晃|小算盘|离谱|装/;
+    DIALECTS.forEach((dialect) => {
+      const comfortLines = getDialectLines(dialect.id, 'angel');
+      const scoldLines = getDialectLines(dialect.id, 'demon');
+      expect(comfortLines).toEqual(dialect.soft);
+      expect(scoldLines).toEqual(dialect.sharp);
+      expect(comfortLines.every((line) => comfortPattern.test(line))).toBe(true);
+      expect(scoldLines.some((line) => scoldPattern.test(line))).toBe(true);
+    });
+
+    // 川渝话（四川话 + 重庆话）的恶魔娘骂人话：每种 300 条，合起来 600 条全部不重复
+    const sichuanScold = getDialectLines('sichuan', 'demon');
+    const chongqingScold = getDialectLines('chongqing', 'demon');
+    expect(sichuanScold).toHaveLength(300);
+    expect(chongqingScold).toHaveLength(300);
+    const cyScold = [...sichuanScold, ...chongqingScold];
+    expect(cyScold.length).toBeGreaterThanOrEqual(300);
+    expect(new Set(cyScold).size).toBe(cyScold.length);
   });
 
   it('按角色取句子，未知方言回退到默认方言', () => {
@@ -262,12 +287,12 @@ describe('ZWL：方言记录数据库', () => {
 
     const angel = buildRecordEntry({
       target: 'angel',
-      content: '笑眯眯地损人',
+      content: '今天辛苦啦',
       dialectId: 'shanghai',
     });
     expect(angel).toMatchObject({
       role: '天使娘',
-      style: '绵里藏针',
+      style: '暖心安慰',
       dialectId: 'shanghai',
       dialect: '上海话',
     });
@@ -281,7 +306,7 @@ describe('ZWL：方言记录数据库', () => {
     expect(byUnknown).toMatchObject({
       target: 'angel',
       role: '天使娘',
-      style: '绵里藏针',
+      style: '暖心安慰',
       dialectId: DEFAULT_DIALECT_ID,
     });
     const byName = sanitizeRecordEntry({ content: 'x', target: 'demon', dialect: '东北话' });
@@ -348,7 +373,7 @@ describe('ZWL：方言记录数据库', () => {
     );
     const records = await listRecords();
     const exported = JSON.parse(exportRecordsAsJson(records, new Date('2026-12-28T09:00:00')));
-    expect(exported.app).toBe('ZWL · 方言骂人');
+    expect(exported.app).toBe('ZWL · 方言记录');
     expect(exported.database).toBe(RECORD_DB_NAME);
     expect(exported.table).toBe(RECORD_STORE_NAME);
     expect(exported.total).toBe(1);
@@ -368,7 +393,7 @@ describe('ZWL：方言记录数据库', () => {
     expect(payload.total).toBe(1);
 
     const text = exportRecordsAsText(records);
-    expect(text).toContain('ZWL · 方言骂人');
+    expect(text).toContain('ZWL · 方言记录');
     expect(text).toContain('恶魔娘 · 火力全开 · 湖南话');
     expect(text).toContain('你搞么子鬼咯，莫在这里搓把子');
     expect(text).toContain(RECORD_DB_NAME);

@@ -97,7 +97,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(page.locator('.entry-choice')).toHaveCount(3);
     await expect(page.locator('.entry-choice__label')).toHaveText(['视频', '游戏', '记录']);
     await expect(page.locator('.entry-choice--game .entry-choice__desc')).toContainText('音乐播放器');
-    await expect(page.locator('.entry-choice--record .entry-choice__desc')).toContainText('方言骂人');
+    await expect(page.locator('.entry-choice--record .entry-choice__desc')).toContainText('方言安慰');
 
     const logo = page.locator('.entry-brand__logo');
     await expect(logo).toBeVisible();
@@ -260,17 +260,20 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(card).toHaveAttribute('data-status', 'playing');
   });
 
-  test('记录页：方言骂人、左右箭头按顺序切换方言、换一句、保存记录且不再有邮件功能', async ({ page }) => {
+  test('记录页：天使娘安慰、恶魔娘骂人、左右箭头按顺序切换方言、换一句、保存记录且不再有邮件功能', async ({ page }) => {
     await page.goto('/');
     await page.locator('.entry-choice--record').click();
 
     await expect(page.locator('.record-card')).toHaveCount(2);
     await expect(page.locator('.record-card--angel')).toContainText('天使娘');
-    await expect(page.locator('.record-card--angel')).toContainText('绵里藏针');
+    await expect(page.locator('.record-card--angel')).toContainText('暖心安慰');
+    await expect(page.locator('.record-card--angel .record-write-btn')).toContainText('让天使娘安慰我');
     await expect(page.locator('.record-card--demon')).toContainText('恶魔娘');
     await expect(page.locator('.record-card--demon')).toContainText('火力全开');
+    await expect(page.locator('.record-card--demon .record-write-btn')).toContainText('让恶魔娘开骂');
     await expect(page.locator('.record-card .pet')).toHaveCount(2);
     await expect(page.locator('.record-disclaimer')).toContainText('纯属搞笑吐槽');
+    await expect(page.locator('.record-disclaimer')).toContainText('暖心安慰');
     await expect(page.locator('.record-chip')).toContainText('方言 11 种');
     await expect(page.locator('.game-brand__logo')).toBeVisible();
     await expect(page.locator('.record-mail-chip')).toHaveCount(0);
@@ -284,11 +287,11 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(page.locator('[aria-label="导出记录文件"]')).toBeDisabled();
     await expect(page.locator('[aria-label="清空方言记录"]')).toBeDisabled();
 
-    // 天使娘：绵里藏针
+    // 天使娘：暖心安慰
     await page.locator('.record-card--angel .record-write-btn').click();
     let sheet = page.locator('.record-sheet');
     await expect(sheet).toBeVisible();
-    await expect(sheet.locator('h2')).toContainText('找天使娘方言骂人');
+    await expect(sheet.locator('h2')).toContainText('找天使娘方言安慰');
     await expect(sheet.locator('.dialect-chip')).toHaveCount(0);
     const prevBtn = sheet.locator('.dialect-arrow--prev');
     const nextBtn = sheet.locator('.dialect-arrow--next');
@@ -313,7 +316,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(sheet.locator('.dialect-current')).toHaveAttribute('data-dialect-id', 'dongbei');
     await expect(sheet.locator('#record-input')).not.toHaveValue(angelLine);
     await expect(sheet.locator('.record-dialect-pill')).toContainText('东北话');
-    await expect(sheet.locator('.record-dialect-pill')).toContainText('阴阳怪气');
+    await expect(sheet.locator('.record-dialect-pill')).toContainText('温柔安慰');
     await expectNoDbUi(page);
 
     const beforeRefresh = await sheet.locator('#record-input').inputValue();
@@ -333,7 +336,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     expect(firstRows[0]).toMatchObject({
       target: 'angel',
       role: '天使娘',
-      style: '绵里藏针',
+      style: '暖心安慰',
       dialectId: 'dongbei',
       dialect: '东北话',
       content: '测试用东北话来一句方言吐槽',
@@ -360,7 +363,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(angelItem).toHaveAttribute('data-dialect', 'dongbei');
     await expect(angelItem.locator('.record-history__who')).toContainText('天使娘');
     await expect(angelItem.locator('.record-history__who')).toContainText('东北话');
-    await expect(angelItem.locator('.record-history__tag')).toContainText('已保存 · 绵里藏针');
+    await expect(angelItem.locator('.record-history__tag')).toContainText('已保存 · 暖心安慰');
     await expect(page.locator('[aria-label="导出记录文件"]')).toBeEnabled();
     await expect(page.locator('[aria-label="清空方言记录"]')).toBeEnabled();
     await expectNoDbUi(page);
@@ -438,7 +441,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     ]);
     expect(download.suggestedFilename()).toMatch(/^zwl-dialect-\d{8}-\d{4}\.json$/);
     const exported = JSON.parse(readFileSync(await download.path(), 'utf8'));
-    expect(exported.app).toBe('ZWL · 方言骂人');
+    expect(exported.app).toBe('ZWL · 方言记录');
     expect(exported.database).toBe('peachy-tv-db');
     expect(exported.table).toBe('records');
     expect(exported.total).toBe(1);

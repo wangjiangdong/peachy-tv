@@ -21,7 +21,7 @@ export const OUTFITS = [
 ];
 
 export const SPECIAL_OUTFITS = [
-  { id: 'angelGown', name: '天使纱裙', desc: '绵里藏针的优雅', color: '#FFE1EE', tone: 'pink' },
+  { id: 'angelGown', name: '天使纱裙', desc: '温柔治愈的优雅', color: '#FFE1EE', tone: 'pink' },
   { id: 'demonGown', name: '恶魔小礼裙', desc: '火力全开的气场', color: '#6E5A9C', tone: 'purple' },
 ];
 

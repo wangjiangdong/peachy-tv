@@ -32,8 +32,8 @@ const CHARACTERS = [
   {
     id: 'angel',
     name: '天使娘',
-    badge: '绵里藏针',
-    tone: '阴阳怪气',
+    badge: '暖心安慰',
+    tone: '温柔安慰',
     icon: Heart,
     hair: 'curly',
     outfit: 'angelGown',
@@ -41,13 +41,16 @@ const CHARACTERS = [
     accessory: 'angel',
     idleExpression: 'happy',
     idleAction: 'float',
-    idleLine: '笑眯眯地怼人最扎心啦～选个方言，我替你阴阳两句？',
+    idleLine: '累了就歇会儿，选个方言，我替你说句暖心话～',
     clickExpression: 'love',
     clickAction: 'heart',
-    clickLine: '嘿嘿，别戳啦～想听哪里的方言骂人？',
-    savedLine: '嘿嘿，这句已经帮你记下来啦，想翻旧账随时来看～',
-    prompt: '笑眯眯地损人，软刀子最扎心～',
-    placeholder: '选个方言，让天使娘来一句阴阳怪气的～',
+    clickLine: '怎么啦？想听哪里的方言安慰？',
+    savedLine: '嘿嘿，这句暖心话已经帮你记下来啦，想翻旧账随时来看～',
+    prompt: '软软地安慰你，给你加满元气～',
+    placeholder: '写一句想听的方言安慰～',
+    cta: '让天使娘安慰我',
+    sheetTitle: '找天使娘方言安慰',
+    actionLabel: '方言安慰',
   },
   {
     id: 'demon',
@@ -68,6 +71,9 @@ const CHARACTERS = [
     savedLine: '哼哼，火力全开的一句已经帮你记下来啦！',
     prompt: '方言火力拉满，专治各种不服～',
     placeholder: '选个方言，让恶魔娘替你痛快开骂～',
+    cta: '让恶魔娘开骂',
+    sheetTitle: '找恶魔娘方言骂人',
+    actionLabel: '方言骂人',
   },
 ];
 
@@ -317,17 +323,17 @@ export default function RecordApp({ onBack }) {
       </header>
 
       <main className="record-main">
-        <section className="record-intro" aria-label="方言骂人说明">
-          <p className="record-kicker">ZWL ROAST · DIALECT</p>
-          <h1>今天想用哪句方言骂人？</h1>
+        <section className="record-intro" aria-label="方言安慰与吐槽说明">
+          <p className="record-kicker">ZWL · DIALECT</p>
+          <h1>今天想听哪句方言？</h1>
           <p>
-            选一种方言，让天使娘或恶魔娘替你开骂；点句子就能朗读，写好的句子会帮你记下来，想翻旧账随时来看。
+            选一种方言：让天使娘温柔安慰你，或让恶魔娘替你痛快开骂；点句子就能朗读，写好的句子会帮你记下来，想翻旧账随时来看。
           </p>
         </section>
 
         <p className="record-disclaimer">
           <MessagesSquare size={13} aria-hidden="true" />
-          纯属搞笑吐槽，不针对具体的人，也别往心里去哦～
+          纯属搞笑吐槽与暖心安慰，不针对具体的人，也别往心里去哦～
         </p>
 
         <div className="record-duo">
@@ -361,7 +367,7 @@ export default function RecordApp({ onBack }) {
                     action={pose.action}
                     actionKey={pose.key}
                     onClick={() => openSheet(meta.id)}
-                    ariaLabel={`点击${meta.name}用方言骂人`}
+                    ariaLabel={`点击${meta.name}${meta.actionLabel}`}
                   />
                 </div>
                 <p className="record-card__hint">{meta.prompt}</p>
@@ -371,7 +377,7 @@ export default function RecordApp({ onBack }) {
                   onClick={() => openSheet(meta.id)}
                 >
                   <MessagesSquare size={15} aria-hidden="true" />
-                  让{meta.name}开骂
+                  {meta.cta}
                 </button>
               </section>
             );
@@ -463,7 +469,7 @@ export default function RecordApp({ onBack }) {
             <p className="record-history__empty">
               {dbState === 'loading'
                 ? '正在读取记录…'
-                : '还没有方言记录，让天使娘或恶魔娘骂一句试试～'}
+                : '还没有方言记录，让天使娘或恶魔娘说一句试试～'}
             </p>
           )}
         </section>
@@ -483,7 +489,7 @@ export default function RecordApp({ onBack }) {
                 <p className="record-sheet__kicker">
                   {activeMeta.badge} · {activeMeta.tone}
                 </p>
-                <h2 id="record-sheet-title">找{activeMeta.name}方言骂人</h2>
+                <h2 id="record-sheet-title">{activeMeta.sheetTitle}</h2>
               </div>
               <button
                 type="button"
@@ -503,7 +509,7 @@ export default function RecordApp({ onBack }) {
                 </span>
                 <h3>已经保存好啦！</h3>
                 <p>
-                  {activeMeta.name}用「{activeDialect.name}」骂了一句，已经帮你记下来啦。
+                  {activeMeta.name}用「{activeDialect.name}」说了一句，已经帮你记下来啦。
                 </p>
                 <p className="record-saved__quote">
                   <button

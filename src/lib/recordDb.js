@@ -1,4 +1,4 @@
-// ZWL · 方言骂人：IndexedDB 数据库存储层
+// ZWL · 方言安慰 / 骂人：IndexedDB 数据库存储层
 // 数据库：peachy-tv-db（版本 2），数据表（对象仓库）：records
 // 主键：id；索引：byCreatedAt / byTarget / byDialect
 // 每条记录都是一个结构化文档：角色、风格、方言、正文、时间、字数等，不再包含任何邮件字段。
@@ -13,7 +13,7 @@ export const RECORD_FALLBACK_KEY = 'peachy.v1.records.db';
 export const RECORD_MAX_LENGTH = 600;
 
 const CHARACTER_STYLES = {
-  angel: { role: '天使娘', style: '绵里藏针' },
+  angel: { role: '天使娘', style: '暖心安慰' },
   demon: { role: '恶魔娘', style: '火力全开' },
 };
 
@@ -390,7 +390,7 @@ export async function countRecords() {
 export function buildRecordsExport(records, now = new Date()) {
   const list = normalizeRecords(records);
   return {
-    app: 'ZWL · 方言骂人',
+    app: 'ZWL · 方言记录',
     database: RECORD_DB_NAME,
     table: RECORD_STORE_NAME,
     exportedAt: now.toISOString(),
@@ -405,7 +405,7 @@ export function exportRecordsAsJson(records, now = new Date()) {
 
 export function exportRecordsAsText(records) {
   const list = normalizeRecords(records);
-  if (!list.length) return 'ZWL · 方言骂人\n（数据库里还没有记录）\n';
+  if (!list.length) return 'ZWL · 方言记录\n（数据库里还没有记录）\n';
   const blocks = list.map((item, index) =>
     [
       `#${list.length - index} ${item.role} · ${item.style} · ${item.dialect}`,
@@ -413,7 +413,7 @@ export function exportRecordsAsText(records) {
       `内容：${item.content}`,
     ].join('\n'),
   );
-  return `ZWL · 方言骂人（数据库 ${RECORD_DB_NAME} / ${RECORD_STORE_NAME}）\n\n${blocks.join('\n\n')}\n`;
+  return `ZWL · 方言记录（数据库 ${RECORD_DB_NAME} / ${RECORD_STORE_NAME}）\n\n${blocks.join('\n\n')}\n`;
 }
 
 export function buildExportFilename(now = new Date(), format = 'json') {

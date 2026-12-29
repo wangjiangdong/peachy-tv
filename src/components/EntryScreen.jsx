@@ -19,8 +19,8 @@ const CHOICES = [
   {
     id: 'record',
     label: '记录',
-    en: 'ROAST',
-    desc: '方言骂人 · 吐槽',
+    en: 'VOICE',
+    desc: '方言安慰 · 开骂',
     icon: MessagesSquare,
   },
 ];
