@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  YAOHUD_YINGSHI_KEY,
   buildCmsUrl,
   createSourceId,
+  fetchYaohudYingshiDetail,
   isDirectVideoUrl,
   isYaohudDramaItem,
   loadSource,
@@ -11,6 +13,7 @@ import {
   parseSourcePayload,
   parseYaohudYingshiDetail,
   parseYaohudYingshiList,
+  searchYaohudYingshi,
   validateSourceDraft,
 } from '../src/lib/sources';
 
@@ -333,5 +336,184 @@ describe('妖狐影视接口（/api/v5/yingshi）解析', () => {
     // 没有可播放的选集时不生成条目
     expect(parseYaohudYingshiDetail({ name: '空剧', episodes: [] }, {})).toBeNull();
     expect(parseYaohudYingshiDetail(null, {})).toBeNull();
+  });
+});
+
+describe('妖狐影视直连搜索与详情获取', () => {
+  it('searchYaohudYingshi 直接请求接口并按电视剧过滤，不携带 page 参数', async () => {
+    const calls = [];
+    const fetchImpl = async (requestUrl) => {
+      const url = new URL(String(requestUrl));
+      calls.push(url);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          code: 200,
+          msg: 'success',
+          data: {
+            source: { id: 1, name: '鸿牛影视' },
+            list: [
+              {
+                n: 1,
+                id: 90305,
+                name: '庆余年 第二季',
+                type: '国产剧',
+                area: '中国大陆',
+                year: '2024',
+                remarks: '全36集',
+                pic: 'https://img.test/qyn.jpg',
+              },
+              { n: 2, id: 2001, name: '某综艺', type: '大陆综艺', area: '中国大陆' },
+              { n: 3, id: 2002, name: '清洁工', type: '韩剧', area: '韩国', year: '2024' },
+              { n: 4, id: 2003, name: '美剧测试', type: '美国剧', area: '美国' },
+            ],
+          },
+        }),
+      };
+    };
+    const items = await searchYaohudYingshi('庆余年', { fetchImpl });
+    expect(calls).toHaveLength(1);
+    const url = calls[0];
+    expect(url.searchParams.get('key')).toBe(YAOHUD_YINGSHI_KEY);
+    expect(url.searchParams.get('msg')).toBe('庆余年');
+    expect(url.searchParams.get('source')).toBe('1');
+    expect(url.searchParams.has('page')).toBe(false);
+    expect(items.map((item) => item.name)).toEqual(['庆余年 第二季', '清洁工', '美剧测试']);
+    expect(items[0]).toMatchObject({
+      n: 1,
+      source: 1,
+      sourceName: '鸿牛影视',
+      query: '庆余年',
+      type: '国产剧',
+    });
+  });
+
+  it('主站没有结果时切换备用资源站，全部失败时抛出错误', async () => {
+    const calls = [];
+    const fetchImpl = async (requestUrl) => {
+      const url = new URL(String(requestUrl));
+      calls.push(url.searchParams.get('source'));
+      if (url.searchParams.get('source') === '1') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ code: 404, msg: '没有找到相关数据', data: null }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          code: 200,
+          data: {
+            source: { id: 3, name: '悠悠影院' },
+            list: [{ n: 2, id: 88, name: '备用站剧集', type: '日剧', area: '日本' }],
+          },
+        }),
+      };
+    };
+    const items = await searchYaohudYingshi('备用', { fetchImpl });
+    expect(calls).toEqual(['1', '3']);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      n: 2,
+      source: 3,
+      sourceName: '悠悠影院',
+      name: '备用站剧集',
+    });
+
+    const failingFetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
+    await expect(searchYaohudYingshi('备用', { fetchImpl: failingFetch })).rejects.toThrow(
+      'HTTP 503',
+    );
+    await expect(searchYaohudYingshi('   ', { fetchImpl: failingFetch })).resolves.toEqual([]);
+  });
+
+  it('fetchYaohudYingshiDetail 按序号取详情，标题不一致时改用标题重新获取', async () => {
+    const calls = [];
+    const goodDetail = {
+      code: 200,
+      data: {
+        id: 90305,
+        name: '庆余年 第二季',
+        type: '国产剧',
+        class: '剧情',
+        area: '中国大陆',
+        year: '2024',
+        douban_score: '8.5',
+        intro: '范闲回归南庆',
+        pic: 'https://img.test/qyn.jpg',
+        episodes: [{ title: '第01集', url: 'https://cdn.test/1.m3u8' }],
+      },
+    };
+    const fetchImpl = async (requestUrl) => {
+      const url = new URL(String(requestUrl));
+      calls.push({
+        msg: url.searchParams.get('msg'),
+        n: url.searchParams.get('n'),
+        source: url.searchParams.get('source'),
+        key: url.searchParams.get('key'),
+      });
+      const msg = url.searchParams.get('msg');
+      const n = url.searchParams.get('n');
+      if (
+        n === '1' &&
+        (msg === '庆余年' || msg === '庆余年 第二季')
+      ) {
+        return { ok: true, status: 200, json: async () => goodDetail };
+      }
+      if (msg === '庆余年' && n === '5') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            code: 200,
+            data: {
+              id: 1,
+              name: '别的剧',
+              type: '国产剧',
+              episodes: [{ title: '第1集', url: 'https://cdn.test/x.m3u8' }],
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ code: 404, msg: '没有找到', data: null }),
+      };
+    };
+
+    const show = await fetchYaohudYingshiDetail(
+      { n: 1, id: '90305', name: '庆余年 第二季', source: 1, sourceName: '鸿牛影视', query: '庆余年' },
+      { fetchImpl },
+    );
+    expect(calls[0]).toEqual({ msg: '庆余年', n: '1', source: '1', key: YAOHUD_YINGSHI_KEY });
+    expect(show).toMatchObject({
+      title: '庆余年 第二季',
+      regionLabel: '国产剧',
+      source: 'yhys',
+      sourceName: '妖狐影视',
+      episodesCount: 1,
+      remotePoster: 'https://img.test/qyn.jpg',
+    });
+    expect(show.episodes).toEqual([{ name: '第01集', url: 'https://cdn.test/1.m3u8' }]);
+
+    calls.length = 0;
+    const retried = await fetchYaohudYingshiDetail(
+      { n: 5, id: '2', name: '庆余年 第二季', source: 1, query: '庆余年' },
+      { fetchImpl },
+    );
+    expect(calls.map((call) => `${call.msg}:${call.n}`)).toEqual(['庆余年:5', '庆余年 第二季:1']);
+    expect(retried.title).toBe('庆余年 第二季');
+
+    await expect(
+      fetchYaohudYingshiDetail(
+        { n: 1, name: '不存在的剧', source: 1, query: '不存在的剧' },
+        { fetchImpl },
+      ),
+    ).rejects.toThrow('没有获取到该剧的播放资源');
+    await expect(fetchYaohudYingshiDetail(null, { fetchImpl })).rejects.toThrow('缺少剧集信息');
   });
 });

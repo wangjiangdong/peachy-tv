@@ -54,6 +54,7 @@ export default function App() {
   // 每次打开或刷新页面都会生成新的随机种子，首页的精选与推荐顺序随之变化
   const [feedSeed, setFeedSeed] = useState(() => createFeedSeed());
   const [detailId, setDetailId] = useState(null);
+  const [searchShows, setSearchShows] = useState({});
   const [player, setPlayer] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [sourceSheetOpen, setSourceSheetOpen] = useState(false);
@@ -196,7 +197,11 @@ export default function App() {
   );
   const regionGroups = liveRegionGroups ?? REGION_GROUPS;
   const baseShows = liveReady ? liveFeed.feed.catalog : BUILTIN_SHOWS;
-  const allShows = useMemo(() => [...baseShows, ...externalItems], [baseShows, externalItems]);
+  const searchShowList = useMemo(() => Object.values(searchShows), [searchShows]);
+  const allShows = useMemo(
+    () => [...baseShows, ...externalItems, ...searchShowList],
+    [baseShows, externalItems, searchShowList],
+  );
   const showMap = useMemo(() => new Map(allShows.map((show) => [show.id, show])), [allShows]);
 
   const detailShow = detailId ? showMap.get(detailId) : null;
@@ -236,8 +241,12 @@ export default function App() {
 
   const handleOpenShow = useCallback(
     (showOrId) => {
-      const show = typeof showOrId === 'string' ? showMap.get(showOrId) : showOrId;
+      const isObject = typeof showOrId !== 'string';
+      const show = isObject ? showOrId : showMap.get(showOrId);
       if (!show) return;
+      if (isObject && showMap.get(show.id) !== show) {
+        setSearchShows((prev) => (prev[show.id] === show ? prev : { ...prev, [show.id]: show }));
+      }
       setSearchOpen(false);
       setDetailId(show.id);
     },

@@ -1,26 +1,35 @@
-import { ALL_CATEGORY_LABELS, GENRE_CATEGORIES, REGION_CATEGORIES, hashString } from '../data/catalog.js';
+import {
+  ALL_CATEGORY_LABELS,
+  GENRE_CATEGORIES,
+  REGION_CATEGORIES,
+  hashString,
+  isRegionLabel,
+  normalizeRegionLabel,
+} from '../data/catalog.js';
 
 export const BUILTIN_SOURCE_NAME = 'ZWL 演示片库';
 
 const DIRECT_EXTENSIONS = ['.m3u8', '.mp4', '.webm', '.mov', '.m4v'];
 
+// 地区统一归并：国产剧 / 韩剧 / 日剧 / 美剧 / 英剧，其余海外剧全部归入「其他」
 const REGION_SYNONYMS = [
   [/韩国|韩剧|korea/i, ['韩剧']],
   [/中国(?!台湾|香港|澳门)|国产|大陆|内地|华语|china/i, ['国产剧']],
   [/日本|日剧|japan/i, ['日剧']],
-  [/美国|美剧|usa|america/i, ['美剧', '美国剧']],
-  [/英国|英剧|uk|britain/i, ['英国剧']],
-  [/泰国|泰剧|thai/i, ['泰剧']],
-  [/印度|印度剧|india/i, ['印度剧']],
-  [/越南|越南剧|vietnam/i, ['越南剧']],
-  [/法国|法剧|france/i, ['法国剧']],
-  [/德国|德剧|germany/i, ['德国剧']],
-  [/意大利|italy/i, ['意大利剧']],
-  [/西班牙|spain/i, ['西班牙剧']],
-  [/俄罗斯|苏联|russia/i, ['俄罗斯剧']],
-  [/加拿大|canada/i, ['加拿大剧']],
-  [/澳大利亚|澳洲|australia/i, ['澳大利亚剧']],
-  [/巴西|brazil/i, ['巴西剧']],
+  [/美国|美剧|usa|america/i, ['美剧']],
+  [/英国|英剧|uk|britain/i, ['英剧']],
+  [/泰国|泰剧|thai/i, ['其他']],
+  [/印度|印度剧|india/i, ['其他']],
+  [/越南|越南剧|vietnam/i, ['其他']],
+  [/法国|法剧|france/i, ['其他']],
+  [/德国|德剧|germany/i, ['其他']],
+  [/意大利|italy/i, ['其他']],
+  [/西班牙|spain/i, ['其他']],
+  [/俄罗斯|苏联|russia/i, ['其他']],
+  [/加拿大|canada/i, ['其他']],
+  [/澳大利亚|澳洲|australia/i, ['其他']],
+  [/巴西|brazil/i, ['其他']],
+  [/港台|香港|台湾|澳门|新加坡|马来西亚|海外|欧美/i, ['其他']],
 ];
 
 function cleanText(value) {
@@ -117,6 +126,7 @@ function inferTags(text, region) {
 
   tokens.forEach((token) => {
     if (ALL_CATEGORY_LABELS.includes(token)) tags.add(token);
+    else if (isRegionLabel(token)) tags.add(normalizeRegionLabel(token));
     const withSuffix = `${token}片`;
     if (GENRE_CATEGORIES.includes(withSuffix)) tags.add(withSuffix);
     const withDrama = `${token}剧`;
@@ -142,8 +152,8 @@ function pickRegionLabel(tags, region) {
   if (region === 'kr') return '韩剧';
   if (region === 'cn') return '国产剧';
   if (region === 'jp') return '日剧';
-  const regionTag = tags.find((tag) => REGION_CATEGORIES.includes(tag));
-  return regionTag || '海外剧';
+  const specific = tags.find((tag) => tag === '美剧' || tag === '英剧');
+  return specific || '其他';
 }
 
 function createExternalShow({
@@ -436,6 +446,209 @@ export function parseYaohudYingshiDetail(detail, source = {}) {
     poster: detail.pic,
     moods: moods.length > 0 ? moods : undefined,
   });
+}
+
+// ---------- 妖狐影视浏览器端直连搜索（/api/v5/yingshi） ----------
+
+export const YAOHUD_YINGSHI_KEY = 'uRedDLPCaHqLgMYazRe';
+
+export const YAOHUD_SEARCH_SOURCES = [
+  { id: 1, name: '鸿牛影视' },
+  { id: 3, name: '悠悠影院' },
+];
+
+export function buildYaohudYingshiUrl(params = {}) {
+  const url = new URL(YAOHUD_YINGSHI_API);
+  const key = params.key === undefined ? YAOHUD_YINGSHI_KEY : params.key;
+  if (key) url.searchParams.set('key', String(key));
+  const msg = String(params.msg ?? '').trim();
+  if (msg) url.searchParams.set('msg', msg);
+  if (params.source !== undefined && params.source !== null && params.source !== '') {
+    url.searchParams.set('source', String(params.source));
+  }
+  if (params.n !== undefined && params.n !== null && params.n !== '' && Number(params.n) > 0) {
+    url.searchParams.set('n', String(Math.floor(Number(params.n))));
+  }
+  return url.toString();
+}
+
+function normalizeDramaTitle(title) {
+  let text = cleanText(title)
+    .replace(/\s+/g, '')
+    .replace(/[：:·\-—]/g, '')
+    .toLowerCase();
+  const digits = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  text = text.replace(/第([一二三四五六七八九十]+)季/g, (match, num) => {
+    let value = 0;
+    if (num === '十') value = 10;
+    else if (!num.includes('十')) value = digits[num] ?? 0;
+    else {
+      const [tens, ones] = num.split('十');
+      value = (tens ? digits[tens] ?? 0 : 1) * 10 + (ones ? digits[ones] ?? 0 : 0);
+    }
+    return value > 0 ? `第${value}季` : match;
+  });
+  const withoutYear = text.replace(/(?:19|20)\d{2}$/, '');
+  if (withoutYear) text = withoutYear;
+  return text;
+}
+
+async function requestYaohudYingshi(params, { fetchImpl = fetch, signal, timeoutMs = 10000 } = {}) {
+  const controller = new AbortController();
+  let abortedByUser = false;
+  const handleAbort = () => {
+    abortedByUser = true;
+    controller.abort();
+  };
+  if (signal) {
+    if (signal.aborted) {
+      abortedByUser = true;
+      controller.abort();
+    } else {
+      signal.addEventListener('abort', handleAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(buildYaohudYingshiUrl(params), {
+      signal: controller.signal,
+      headers: { Accept: 'application/json, text/plain, */*' },
+      credentials: 'omit',
+      cache: 'no-store',
+    });
+    if (response.status === 429) throw new Error('接口请求过于频繁，请稍后再试');
+    if (!response.ok) throw new Error(`接口返回异常（HTTP ${response.status}）`);
+    let payload;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new Error('接口返回的不是有效的 JSON');
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('接口返回格式不正确');
+    }
+    return payload;
+  } catch (error) {
+    if (abortedByUser) {
+      const abortError = new Error('搜索已取消');
+      abortError.name = 'AbortError';
+      throw abortError;
+    }
+    if (error?.name === 'AbortError') throw new Error('接口响应超时，请稍后重试');
+    if (error instanceof TypeError) throw new Error('连接妖狐影视接口失败，请检查网络');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', handleAbort);
+  }
+}
+
+/**
+ * 直接请求妖狐影视接口搜索电视剧，过滤掉综艺、动漫、电影等非电视剧条目
+ */
+export async function searchYaohudYingshi(query, options = {}) {
+  const msg = String(query ?? '').trim();
+  if (!msg) return [];
+  const {
+    sources = YAOHUD_SEARCH_SOURCES.map((item) => item.id),
+    fetchImpl,
+    signal,
+    timeoutMs = 10000,
+    limit = 40,
+  } = options;
+  const seen = new Set();
+  const results = [];
+  let lastError = null;
+  let succeeded = false;
+
+  for (const sourceId of sources) {
+    if (signal?.aborted) break;
+    const numericSource = Math.max(1, Math.floor(Number(sourceId)) || 1);
+    const sourceMeta = YAOHUD_SEARCH_SOURCES.find((item) => item.id === numericSource);
+    try {
+      const payload = await requestYaohudYingshi(
+        { msg, source: numericSource },
+        { fetchImpl, signal, timeoutMs },
+      );
+      if (payload.code === 404) continue;
+      if (payload.code !== 200) {
+        throw new Error(cleanText(payload.msg) || '接口返回异常');
+      }
+      succeeded = true;
+      const list = parseYaohudYingshiList(payload).filter(isYaohudDramaItem);
+      const sourceName =
+        cleanText(payload?.data?.source?.name) || sourceMeta?.name || '妖狐影视';
+      list.forEach((item) => {
+        const key = item.id || item.name;
+        if (seen.has(key) || results.length >= limit) return;
+        seen.add(key);
+        results.push({
+          ...item,
+          source: numericSource,
+          sourceName,
+          query: msg,
+        });
+      });
+      if (results.length > 0) break;
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error;
+      lastError = error;
+    }
+  }
+
+  if (!succeeded && results.length === 0 && lastError) throw lastError;
+  return results;
+}
+
+/**
+ * 根据搜索列表条目获取妖狐影视详情，解析成可直接播放的剧集结构
+ */
+export async function fetchYaohudYingshiDetail(item, options = {}) {
+  const { fetchImpl, signal, timeoutMs = 12000 } = options;
+  const name = cleanText(item?.name);
+  if (!name) throw new Error('缺少剧集信息');
+  const source = Math.max(1, Math.floor(Number(item?.source)) || 1);
+  const n = Math.max(1, Math.floor(Number(item?.n)) || 1);
+  const query = cleanText(item?.query) || name;
+  const hasEpisodes = (detail) =>
+    Boolean(detail && Array.isArray(detail.episodes) && detail.episodes.length > 0);
+  const sameTitle = (detail) =>
+    !cleanText(detail?.name) || normalizeDramaTitle(detail.name) === normalizeDramaTitle(name);
+
+  let lastError = null;
+  const requestDetail = async (msg, index) => {
+    try {
+      const payload = await requestYaohudYingshi(
+        { msg, source, n: index },
+        { fetchImpl, signal, timeoutMs },
+      );
+      if (payload.code !== 200 || !payload.data || typeof payload.data !== 'object') return null;
+      return payload.data;
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error;
+      lastError = error;
+      return null;
+    }
+  };
+
+  let detail = null;
+  const first = await requestDetail(query, n);
+  if (hasEpisodes(first) && sameTitle(first)) {
+    detail = first;
+  } else if (name !== query || n !== 1) {
+    // 列表序号与详情不一致时，改用条目标题重新取第一条详情
+    const retry = await requestDetail(name, 1);
+    if (hasEpisodes(retry)) detail = retry;
+  }
+  if (!detail) throw lastError || new Error('没有获取到该剧的播放资源');
+
+  const show = parseYaohudYingshiDetail(detail, {
+    id: 'yhys',
+    name: '妖狐影视',
+    url: YAOHUD_YINGSHI_API,
+  });
+  if (!show) throw new Error('该剧暂时没有可播放的选集');
+  return show;
 }
 
 async function fetchJson(url, timeoutMs = 12000) {

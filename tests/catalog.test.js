@@ -16,6 +16,8 @@ import {
   getFeaturedShows,
   getFeedShows,
   getRankedRail,
+  isRegionLabel,
+  normalizeRegionLabel,
 } from '../src/data/catalog';
 
 const REQUIRED_CATEGORIES = [
@@ -38,33 +40,51 @@ const REQUIRED_CATEGORIES = [
   '纪录片',
   '综艺片',
   '儿童片',
-  '美剧',
-  '日剧',
+  '国产剧',
   '韩剧',
-  '泰剧',
-  '印度剧',
-  '越南剧',
-  '法国剧',
-  '英国剧',
-  '美国剧',
-  '德国剧',
-  '意大利剧',
-  '西班牙剧',
-  '俄罗斯剧',
-  '加拿大剧',
-  '澳大利亚剧',
-  '巴西剧',
+  '日剧',
+  '美剧',
+  '英剧',
+  '其他',
 ];
 
 describe('演示片库', () => {
-  it('包含需求中列出的全部 35 个分类且没有重复', () => {
+  it('包含需求中列出的全部 25 个分类且没有重复', () => {
     REQUIRED_CATEGORIES.forEach((label) => {
       expect(ALL_CATEGORY_LABELS).toContain(label);
     });
     expect(new Set(ALL_CATEGORY_LABELS).size).toBe(ALL_CATEGORY_LABELS.length);
     expect(GENRE_CATEGORIES).toHaveLength(19);
-    expect(REGION_CATEGORIES).toContain('国产剧');
-    expect(ALL_CATEGORY_LABELS).toHaveLength(36);
+    expect(REGION_CATEGORIES).toEqual(['国产剧', '韩剧', '日剧', '美剧', '英剧', '其他']);
+    expect(ALL_CATEGORY_LABELS).toHaveLength(25);
+    expect(ALL_CATEGORY_LABELS).not.toContain('美国剧');
+    expect(ALL_CATEGORY_LABELS).not.toContain('英国剧');
+    expect(ALL_CATEGORY_LABELS).not.toContain('泰剧');
+  });
+
+  it('地区标签只保留国产剧、韩剧、日剧、美剧、英剧，其余统一归为其他', () => {
+    expect(normalizeRegionLabel('美国剧')).toBe('美剧');
+    expect(normalizeRegionLabel('英国剧')).toBe('英剧');
+    expect(normalizeRegionLabel('泰剧')).toBe('其他');
+    expect(normalizeRegionLabel('印度剧')).toBe('其他');
+    expect(normalizeRegionLabel('加拿大剧')).toBe('其他');
+    expect(normalizeRegionLabel('巴西剧')).toBe('其他');
+    expect(normalizeRegionLabel('海外剧')).toBe('其他');
+    expect(normalizeRegionLabel('国产剧')).toBe('国产剧');
+    expect(isRegionLabel('泰剧')).toBe(true);
+    expect(isRegionLabel('剧情片')).toBe(false);
+
+    const ukShow = BUILTIN_SHOWS.find((show) => show.title === '雾都谜案');
+    expect(ukShow?.regionLabel).toBe('英剧');
+    expect(ukShow?.tags[0]).toBe('英剧');
+    expect(ukShow?.tags).toContain('悬疑片');
+    const usShow = BUILTIN_SHOWS.find((show) => show.title === '星际漫游者');
+    expect(usShow?.regionLabel).toBe('美剧');
+    expect(usShow?.tags[0]).toBe('美剧');
+    const otherShow = BUILTIN_SHOWS.find((show) => show.title === '曼谷心动法则');
+    expect(otherShow?.regionLabel).toBe('其他');
+    expect(otherShow?.tags[0]).toBe('其他');
+    expect(otherShow?.tags).toContain('爱情片');
   });
 
   it('每部剧的标签都来自分类体系，并且每个分类至少有 2 部可看内容', () => {
@@ -119,7 +139,8 @@ describe('演示片库', () => {
       expect(show.tags).toContain('韩剧');
       expect(show.tags).toContain('爱情片');
     });
-    expect(filterShows(BUILTIN_SHOWS, { regionLabel: '巴西剧', genre: '武侠片' })).toHaveLength(0);
+    expect(filterShows(BUILTIN_SHOWS, { regionLabel: '其他', genre: '武侠片' })).toHaveLength(0);
+    expect(filterShows(BUILTIN_SHOWS, { regionLabel: '英剧' }).length).toBeGreaterThanOrEqual(2);
     expect(filterShows(BUILTIN_SHOWS, { query: '时间' }).map((show) => show.title)).toContain(
       '时间邮局',
     );

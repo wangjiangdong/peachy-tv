@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ALL_CATEGORY_LABELS, getFeaturedShows, getFeedShows, getRankedRail } from '../src/data/catalog';
+import { ALL_CATEGORY_LABELS, REGION_CATEGORIES, getFeaturedShows, getFeedShows, getRankedRail, isRegionLabel } from '../src/data/catalog';
 import { buildRegionGroups, normalizeLiveFeed } from '../src/data/live';
 
 const FEED_PATH = path.resolve(process.cwd(), 'public', 'live-feed', 'feed.json');
@@ -100,7 +100,7 @@ describe('默认片源接口快照', () => {
     });
   });
 
-  it('分类页的核心电视剧题材与地区都有真实内容', () => {
+  it('分类页的核心电视剧题材与六大地区都有真实内容', () => {
     const required = [
       '剧情片',
       '爱情片',
@@ -111,33 +111,25 @@ describe('默认片源接口快照', () => {
       '古装片',
       '历史片',
       '科幻片',
-      '韩剧',
       '国产剧',
+      '韩剧',
       '日剧',
       '美剧',
+      '英剧',
+      '其他',
     ];
     required.forEach((label) => {
       const count = FEED.catalog.filter((show) => show.tags.includes(label)).length;
       expect(count, `分类 ${label} 应有内容`).toBeGreaterThan(0);
     });
-    // 其他地区剧集随接口波动，至少应覆盖其中 3 个地区
-    const otherRegions = [
-      '英国剧',
-      '德国剧',
-      '法国剧',
-      '加拿大剧',
-      '澳大利亚剧',
-      '俄罗斯剧',
-      '西班牙剧',
-      '意大利剧',
-      '泰剧',
-      '印度剧',
-      '越南剧',
-    ];
-    const covered = otherRegions.filter(
-      (label) => FEED.catalog.filter((show) => show.tags.includes(label)).length > 0,
-    );
-    expect(covered.length, '其他地区剧集应覆盖至少 3 个地区').toBeGreaterThanOrEqual(3);
+    // 电视剧的地区标签只能落到国产剧 / 韩剧 / 日剧 / 美剧 / 英剧 / 其他
+    FEED.catalog.forEach((show) => {
+      const regionTags = show.tags.filter((tag) => REGION_CATEGORIES.includes(tag) || isRegionLabel(tag));
+      expect(regionTags.length, `${show.title} 缺少地区标签`).toBeGreaterThanOrEqual(1);
+      expect(regionTags.every((tag) => REGION_CATEGORIES.includes(tag))).toBe(true);
+      expect(REGION_CATEGORIES).toContain(show.regionLabel);
+      expect(show.tags[0]).toBe(show.regionLabel);
+    });
   });
 });
 
@@ -164,6 +156,29 @@ describe('默认片源数据整理', () => {
     expect(groups.kr).toHaveLength(1);
     expect(groups.all).toHaveLength(2);
     expect(buildRegionGroups(null)).toBeNull();
+  });
+
+  it('把旧快照里的地区标签统一归并到五大地区与其他', () => {
+    const payload = {
+      regions: {},
+      catalog: [
+        makeShow('us', { region: 'other', regionLabel: '美国剧', tags: ['美国剧', '美剧', '犯罪片'] }),
+        makeShow('uk', { region: 'other', regionLabel: '英国剧', tags: ['英国剧', '剧情片'] }),
+        makeShow('th', { region: 'other', regionLabel: '泰剧', tags: ['泰剧', '爱情片'] }),
+        makeShow('os', { region: 'other', regionLabel: '海外剧', tags: ['悬疑片'] }),
+        makeShow('kr2', { region: 'kr', regionLabel: '韩剧', tags: ['韩剧', '爱情片'] }),
+      ],
+    };
+    const feed = normalizeLiveFeed(payload);
+    const byId = Object.fromEntries(feed.catalog.map((show) => [show.id, show]));
+    expect(byId.us).toMatchObject({ region: 'other', regionLabel: '美剧', tags: ['美剧', '犯罪片'] });
+    expect(byId.uk).toMatchObject({ region: 'other', regionLabel: '英剧', tags: ['英剧', '剧情片'] });
+    expect(byId.th).toMatchObject({ region: 'other', regionLabel: '其他', tags: ['其他', '爱情片'] });
+    expect(byId.os).toMatchObject({ region: 'other', regionLabel: '其他', tags: ['其他', '悬疑片'] });
+    expect(byId.kr2).toMatchObject({ region: 'kr', regionLabel: '韩剧', tags: ['韩剧', '爱情片'] });
+    feed.catalog.forEach((show) => {
+      show.tags.forEach((tag) => expect(ALL_CATEGORY_LABELS).toContain(tag));
+    });
   });
 
   it('保留多片源备用线路并清洗掉无效的备用地址', () => {

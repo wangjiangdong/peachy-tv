@@ -7,6 +7,9 @@ const LIVE_FEED = JSON.parse(
 );
 const LIVE_TITLES = new Set(LIVE_FEED.catalog.map((show) => show.title));
 
+const TINY_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
 async function openVideo(page) {
   await page.goto('/');
   await page.locator('.entry-choice--video').click();
@@ -61,9 +64,24 @@ test.describe('ZWL 移动端冒烟测试', () => {
 
     await expect(page.locator('.category-page')).toBeVisible();
     const regionChips = page.locator('.chip-scroll[aria-label="按地区筛选"] .chip');
-    await expect(regionChips.filter({ hasText: '加拿大剧' })).toHaveCount(1);
-    await expect(regionChips.filter({ hasText: '巴西剧' })).toHaveCount(1);
+    await expect(regionChips).toHaveText([
+      '全部',
+      '国产剧',
+      '韩剧',
+      '日剧',
+      '美剧',
+      '英剧',
+      '其他',
+    ]);
+    await expect(regionChips.filter({ hasText: '加拿大剧' })).toHaveCount(0);
+    await expect(regionChips.filter({ hasText: '巴西剧' })).toHaveCount(0);
 
+    await regionChips.filter({ hasText: /^其他$/ }).click();
+    await expect(page.locator('.result-bar__text')).toContainText('其他');
+    const otherCount = await page
+      .locator('.result-bar__text strong')
+      .evaluate((node) => Number(node.textContent));
+    expect(otherCount).toBeGreaterThanOrEqual(2);
     await regionChips.filter({ hasText: /^韩剧$/ }).click();
     await page
       .locator('.chip-scroll[aria-label="按题材筛选"] .chip')
@@ -134,6 +152,7 @@ test.describe('ZWL 移动端冒烟测试', () => {
 
     await page.locator('.search-field input').fill('时间');
     await expect(page.locator('.search-count')).toContainText('部');
+    await expect(page.locator('.search-count')).toHaveAttribute('data-source', 'local');
     const firstResult = page.locator('.search-result').first();
     await expect(firstResult).toBeVisible();
     const title = (await firstResult.locator('.search-result__head').innerText()).split('\n')[0];
@@ -424,6 +443,7 @@ test.describe('ZWL 播放失败自动切换备用片源', () => {
         body: JSON.stringify(feed),
       }),
     );
+    await page.route('**/api.yaohud.cn/**', (route) => route.abort());
     await page.route('**/media.test/bad.mp4', (route) => route.abort());
     await page.route('**/media.test/good.mp4', (route) =>
       route.fulfill({ status: 200, contentType: 'video/mp4', body: videoBuffer }),
@@ -450,5 +470,128 @@ test.describe('ZWL 播放失败自动切换备用片源', () => {
     await expect(page.locator('.player-topbar__title')).toContainText('备用线路');
     await expect(page.locator('.video-source-tag')).toContainText('测试备用源');
     await expect(page.locator('.player-related .related-card').first()).toBeVisible();
+  });
+});
+
+test.describe('ZWL 视频搜索直连妖狐影视接口', () => {
+  test('输入剧名直接搜索接口内容，点击结果获取选集进入详情与播放', async ({ page }) => {
+    const requests = [];
+    await page.route('**/api.yaohud.cn/api/v5/yingshi**', async (route) => {
+      const url = new URL(route.request().url());
+      const params = {
+        key: url.searchParams.get('key') || '',
+        msg: url.searchParams.get('msg') || '',
+        source: url.searchParams.get('source') || '',
+        n: url.searchParams.get('n') || '',
+      };
+      requests.push(params);
+      if (params.n) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            code: 200,
+            msg: '解析成功',
+            data: {
+              source: { id: 1, name: '鸿牛影视' },
+              n: Number(params.n),
+              id: 90305,
+              name: '庆余年 第二季',
+              subtitle: 'JOY OF LIFE II',
+              pic: 'https://img.test/qyn.jpg',
+              year: '2024',
+              area: '中国大陆',
+              language: '国语',
+              remarks: '全36集',
+              douban_score: '8.5',
+              type: '国产剧',
+              class: '剧情 古装',
+              intro: '范闲重回京都，再掀风云。',
+              episodes: [
+                { title: '第01集', url: 'https://cdn.test/1.m3u8' },
+                { title: '第02集', url: 'https://cdn.test/2.m3u8' },
+              ],
+            },
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          code: 200,
+          msg: 'success',
+          data: {
+            source: { id: 1, name: '鸿牛影视' },
+            total: 2,
+            page: 1,
+            list: [
+              {
+                n: 1,
+                id: 90305,
+                name: '庆余年 第二季',
+                type: '国产剧',
+                area: '中国大陆',
+                year: '2024',
+                remarks: '全36集',
+                pic: 'https://img.test/qyn.jpg',
+              },
+              {
+                n: 2,
+                id: 2001,
+                name: '庆余年综艺专场',
+                type: '大陆综艺',
+                area: '中国大陆',
+              },
+            ],
+          },
+        }),
+      });
+    });
+    await page.route('**/img.test/**', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'image/png',
+        body: Buffer.from(TINY_PNG, 'base64'),
+      }),
+    );
+
+    await openVideo(page);
+    await page.locator('.home-top .icon-btn--glass').click();
+    await expect(page.locator('.search-overlay')).toBeVisible();
+    await page.locator('.search-field input').fill('庆余年');
+
+    await expect(page.locator('.search-count')).toContainText('妖狐影视接口找到');
+    await expect(page.locator('.search-count')).toHaveAttribute('data-source', 'yaohud');
+    const results = page.locator('.search-result');
+    await expect(results).toHaveCount(1);
+    await expect(results.first()).toContainText('庆余年 第二季');
+    await expect(results.first()).toContainText('国产剧');
+    await expect(page.locator('.search-overlay')).not.toContainText('庆余年综艺专场');
+
+    await expect.poll(() => requests.some((item) => !item.n)).toBe(true);
+    expect(requests.find((item) => !item.n)).toMatchObject({
+      key: 'uRedDLPCaHqLgMYazRe',
+      msg: '庆余年',
+      source: '1',
+    });
+    expect(requests.every((item) => item.key === 'uRedDLPCaHqLgMYazRe')).toBe(true);
+
+    await results.first().click();
+    const detail = page.locator('.detail-overlay');
+    await expect(detail).toBeVisible();
+    await expect(detail.locator('h1')).toHaveText('庆余年 第二季');
+    await expect(detail.locator('.meta-pill--accent')).toHaveText('国产剧');
+    await expect(detail.locator('.detail-source-note')).toContainText('妖狐影视');
+    await expect(detail.locator('.episode-pill')).toHaveCount(2);
+    await expect(detail.locator('.detail-section__head span').first()).toContainText('共 2 集');
+    await expect
+      .poll(() => requests.some((item) => item.n === '1' && item.msg === '庆余年'))
+      .toBe(true);
+
+    await detail.locator('.detail-play').click();
+    await expect(page.locator('.player-topbar__title')).toContainText('庆余年 第二季');
+    await expect(page.locator('.player-topbar__title')).toContainText('妖狐影视');
   });
 });

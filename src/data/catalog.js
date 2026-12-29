@@ -22,25 +22,62 @@ export const GENRE_CATEGORIES = [
   '儿童片',
 ];
 
-export const REGION_CATEGORIES = [
-  '韩剧',
-  '国产剧',
-  '日剧',
-  '美剧',
-  '美国剧',
-  '英国剧',
-  '泰剧',
-  '印度剧',
-  '越南剧',
-  '法国剧',
-  '德国剧',
-  '意大利剧',
-  '西班牙剧',
-  '俄罗斯剧',
-  '加拿大剧',
-  '澳大利亚剧',
-  '巴西剧',
-];
+export const REGION_CATEGORIES = ['国产剧', '韩剧', '日剧', '美剧', '英剧', '其他'];
+
+// 旧地区标签与接口常见地区写法统一归并到五大地区 + 其他
+const REGION_ALIAS_MAP = {
+  国产剧: '国产剧',
+  大陆剧: '国产剧',
+  内地剧: '国产剧',
+  华语剧: '国产剧',
+  中国剧: '国产剧',
+  韩剧: '韩剧',
+  韩国剧: '韩剧',
+  日剧: '日剧',
+  日本剧: '日剧',
+  美剧: '美剧',
+  美国剧: '美剧',
+  英剧: '英剧',
+  英国剧: '英剧',
+  泰剧: '其他',
+  泰国剧: '其他',
+  马泰剧: '其他',
+  印度剧: '其他',
+  越南剧: '其他',
+  法国剧: '其他',
+  法剧: '其他',
+  德国剧: '其他',
+  德剧: '其他',
+  意大利剧: '其他',
+  西班牙剧: '其他',
+  俄罗斯剧: '其他',
+  苏联剧: '其他',
+  加拿大剧: '其他',
+  澳大利亚剧: '其他',
+  澳洲剧: '其他',
+  巴西剧: '其他',
+  新加坡剧: '其他',
+  港台剧: '其他',
+  香港剧: '其他',
+  台湾剧: '其他',
+  港剧: '其他',
+  台剧: '其他',
+  海外剧: '其他',
+  欧美剧: '其他',
+  其他: '其他',
+};
+
+export function isRegionLabel(label) {
+  return Object.prototype.hasOwnProperty.call(REGION_ALIAS_MAP, String(label ?? '').trim());
+}
+
+export function normalizeRegionLabel(label) {
+  const value = String(label ?? '').trim();
+  if (!value) return '其他';
+  if (REGION_ALIAS_MAP[value]) return REGION_ALIAS_MAP[value];
+  if (REGION_CATEGORIES.includes(value)) return value;
+  return '其他';
+}
 
 export const ALL_CATEGORY_LABELS = [...GENRE_CATEGORIES, ...REGION_CATEGORIES];
 
@@ -184,15 +221,16 @@ function buildShows(rawList, prefix, region, regionLabel) {
   return rawList.map((row, index) => {
     const [title, subtitle, tags, year, episodesCount, rating, motif, palette, moods, synopsis] =
       row;
-    const categoryTags = Array.from(
-      new Set(region === 'other' ? tags : [regionLabel, ...tags]),
-    );
+    const genreTags = tags.filter((tag) => GENRE_CATEGORIES.includes(tag));
+    const resolvedRegionLabel =
+      region === 'other' ? normalizeRegionLabel(tags[0]) : normalizeRegionLabel(regionLabel);
+    const categoryTags = Array.from(new Set([resolvedRegionLabel, ...genreTags]));
     return {
       id: `${prefix}-${String(index + 1).padStart(2, '0')}`,
       title,
       subtitle,
       region,
-      regionLabel: region === 'other' ? tags[0] : regionLabel,
+      regionLabel: resolvedRegionLabel,
       tags: categoryTags,
       moods,
       year,
@@ -210,7 +248,7 @@ function buildShows(rawList, prefix, region, regionLabel) {
 const KR_SHOWS = buildShows(KR_RAW, 'kr', 'kr', '韩剧');
 const CN_SHOWS = buildShows(CN_RAW, 'cn', 'cn', '国产剧');
 const JP_SHOWS = buildShows(JP_RAW, 'jp', 'jp', '日剧');
-const OTHER_SHOWS = buildShows(OTHER_RAW, 'intl', 'other', '海外剧');
+const OTHER_SHOWS = buildShows(OTHER_RAW, 'intl', 'other', '其他');
 
 export const BUILTIN_SHOWS = [...KR_SHOWS, ...CN_SHOWS, ...JP_SHOWS, ...OTHER_SHOWS];
 
@@ -362,7 +400,7 @@ export function filterShows(shows, { genre = '', regionLabel = '', query = '' } 
   });
 }
 
-export const SUGGESTED_KEYWORDS = ['爱情', '悬疑', '喜剧', '韩剧', '国产剧', '日剧', '动作', '动画'];
+export const SUGGESTED_KEYWORDS = ['爱情', '悬疑', '喜剧', '国产剧', '韩剧', '日剧', '美剧', '英剧'];
 
 export function getResumeInfo(show, progress) {
   const count = getEpisodeCount(show);

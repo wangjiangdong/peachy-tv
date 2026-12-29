@@ -1,3 +1,10 @@
+import {
+  ALL_CATEGORY_LABELS,
+  REGION_CATEGORIES,
+  isRegionLabel,
+  normalizeRegionLabel,
+} from './catalog';
+
 const BASE_URL = import.meta.env?.BASE_URL || '/';
 
 export const LIVE_SOURCE_NAME = '量子资源';
@@ -41,13 +48,54 @@ function normalizeAlternates(show) {
   return { ...show, alternates };
 }
 
+const FIXED_REGION_LABELS = { kr: '韩剧', cn: '国产剧', jp: '日剧' };
+
+// 把快照里旧的地区标签统一归并到 国产剧 / 韩剧 / 日剧 / 美剧 / 英剧 / 其他
+function normalizeShowRegions(show) {
+  const region = FIXED_REGION_LABELS[show.region] ? show.region : 'other';
+  const rawTags = Array.isArray(show.tags) ? show.tags : [];
+  const tags = [];
+  const addTag = (tag) => {
+    if (tag && !tags.includes(tag)) tags.push(tag);
+  };
+  let otherLabel = '';
+  rawTags.forEach((rawTag) => {
+    const tag = String(rawTag ?? '').trim();
+    if (!tag) return;
+    if (REGION_CATEGORIES.includes(tag)) {
+      if (tag !== '其他' && !otherLabel) otherLabel = tag;
+      addTag(tag);
+    } else if (ALL_CATEGORY_LABELS.includes(tag)) {
+      addTag(tag);
+    } else if (isRegionLabel(tag)) {
+      const mapped = normalizeRegionLabel(tag);
+      if (mapped !== '其他' && !otherLabel) otherLabel = mapped;
+      addTag(mapped);
+    }
+  });
+  let regionLabel;
+  if (region !== 'other') {
+    regionLabel = FIXED_REGION_LABELS[region];
+  } else {
+    const fromShow = normalizeRegionLabel(show.regionLabel);
+    regionLabel = fromShow !== '其他' ? fromShow : otherLabel || '其他';
+  }
+  const genreTags = tags.filter((tag) => !REGION_CATEGORIES.includes(tag));
+  return {
+    ...show,
+    region,
+    regionLabel,
+    tags: [regionLabel, ...genreTags],
+  };
+}
+
 function dedupeShows(...lists) {
   const seen = new Set();
   const result = [];
   lists.flat().forEach((show) => {
     if (!isValidShow(show) || seen.has(show.id)) return;
     seen.add(show.id);
-    result.push(normalizeAlternates(show));
+    result.push(normalizeAlternates(normalizeShowRegions(show)));
   });
   return result;
 }
