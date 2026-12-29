@@ -90,6 +90,102 @@ async function expectNoDbUi(page) {
   await expect(page.locator('.record-db-chip, .record-db-pill, .record-sent__db')).toHaveCount(0);
 }
 
+async function mockYaohudMusic(page, wav) {
+  const calls = [];
+  const catalog = {
+    kg: {
+      '二次元': [
+        { n: 1, name: '二次元心动', singer: '初音未来', album: '次元恋歌', image: 'https://img.test/anime.jpg' },
+        { n: 2, name: '星光恋曲', singer: '洛天依', album: '星光', image: 'https://img.test/star.jpg' },
+      ],
+      '可爱': [
+        { n: 1, name: '草莓棉花糖', singer: '甜心少女', album: '糖果屋' },
+        { n: 2, name: '可爱也没关系', singer: '糖糖', album: '甜心' },
+      ],
+      '甜歌': [
+        { n: 1, name: '有点甜', singer: '汪苏泷、BY2', album: '万有引力' },
+        { n: 2, name: '圈住你', singer: '一口甜', album: '甜歌' },
+      ],
+      '古风': [{ n: 1, name: '牵丝戏', singer: '银临、Aki阿杰', album: '古风' }],
+      '治愈': [{ n: 1, name: '小幸运', singer: '田馥甄', album: '我的少女时代' }],
+      '日语': [{ n: 1, name: '群青', singer: 'YOASOBI', album: '群青' }],
+      '周杰伦': [
+        { n: 1, name: '晴天', singer: '周杰伦', album: '叶惠美' },
+        { n: 2, name: '稻香', singer: '周杰伦', album: '魔杰座' },
+        { n: 3, name: '青花瓷', singer: '周杰伦', album: '我很忙' },
+      ],
+      '热歌榜': [
+        { n: 1, name: '偏爱', singer: '张芸京', album: '破天荒' },
+        { n: 2, name: '晴天', singer: '周杰伦', album: '叶惠美' },
+        { n: 3, name: '孤勇者', singer: '陈奕迅', album: '孤勇者' },
+      ],
+    },
+    tidal: {
+      '热歌榜': [
+        { n: 1, name: '热爱105°C的你', singer: '阿肆', album: '热爱105°C的你' },
+        { n: 2, name: '晴天', singer: '周杰伦', album: '叶惠美' },
+        { n: 3, name: '四季予你', singer: '程響', album: '四季予你' },
+      ],
+    },
+  };
+  await page.route('**/audio.test/tone.wav', (route) =>
+    route.fulfill({ status: 200, contentType: 'audio/wav', body: wav }),
+  );
+  await page.route('**/api.yaohud.cn/api/music/**', async (route) => {
+    const url = new URL(route.request().url());
+    const source = url.pathname.endsWith('/tidal') ? 'tidal' : 'kg';
+    const msg = url.searchParams.get('msg') || '';
+    const n = Number(url.searchParams.get('n') || 0);
+    const key = url.searchParams.get('key') || '';
+    calls.push({ source, msg, n, key });
+    if (!key) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ code: 403, msg: '请求密钥KEY不正确！', data: null }),
+      });
+      return;
+    }
+    const list = catalog[source]?.[msg] || [];
+    if (n > 0) {
+      const song = list[n - 1] || { name: msg, singer: '测试歌手', album: '' };
+      const cover = song.image || 'https://img.test/cover.jpg';
+      const data =
+        source === 'kg'
+          ? {
+              n: String(n),
+              name: song.name,
+              singer: song.singer,
+              cover,
+              play_url: 'https://audio.test/tone.wav',
+              duration: 30,
+            }
+          : {
+              name: song.name,
+              singer: song.singer,
+              pic: cover,
+              url: 'https://audio.test/tone.wav',
+            };
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ code: 200, msg: '请求成功', data }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        code: 200,
+        msg: '请求成功',
+        data: { name: msg, songs: list },
+      }),
+    });
+  });
+  return calls;
+}
+
 test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
   test('启动先出现粉蓝渐变圆形选择页，ZWL 连笔字标与三个入口可用', async ({ page }) => {
     await page.goto('/');
@@ -125,31 +221,149 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(page.locator('.home-top .brand')).toHaveAttribute('aria-label', 'ZWL');
   });
 
-  test('音乐播放器：默认播放列表、本地旋律兜底、切歌、暂停与音量记忆', async ({ page }) => {
-    await page.route('**/itunes.apple.com/**', (route) => route.abort());
+  test('音乐播放器：二次元界面、标签推荐、TOP 热歌榜、收藏、搜索与播放', async ({ page }) => {
+    const wav = makeWav(20);
+    const calls = await mockYaohudMusic(page, wav);
     await page.goto('/');
     await page.locator('.entry-choice--game').click();
 
     const card = page.locator('[data-testid="music-card"]');
     await expect(card).toBeVisible();
     await expect(card).toHaveAttribute('data-status', 'idle');
+    await expect(page.locator('.music-hero')).toContainText('次元音乐盒');
+    await expect(page.locator('.music-hero__art')).toBeVisible();
+    await expect(page.locator('.music-hero__pills')).toContainText('标签推荐');
+    await expect(page.locator('.music-hero__pills')).toContainText('TOP 热歌榜');
+    await expect(page.locator('.music-hero__pills')).toContainText('心动收藏');
     await expect(page.locator('.game-brand__logo')).toBeVisible();
     await expect(page.locator('.music-chip')).toContainText('音乐');
-    await expect(page.locator('.game-nav')).toHaveCount(0);
-    await expect(page.locator('.game-voice-chip')).toHaveCount(0);
     await expect(page.locator('.music-bar')).toHaveCount(0);
-    await expect(page.locator('.mp-track')).toHaveCount(6);
-    await expect(page.locator('[data-testid="music-title"]')).toContainText('青花瓷');
-    await expect(page.locator('.mp-empty').first()).toContainText('快捷标签');
+    await expect(page.locator('.game-nav')).toHaveCount(0);
+    await expect(page.locator('.music-tabs [role="tab"]')).toHaveCount(3);
+    await expect(page.locator('.music-tab.is-active')).toContainText('推荐');
+
+    // 推荐页：默认按二次元 / 可爱标签推送
+    const recPanel = page.locator('[data-testid="music-panel-recommend"]');
+    await expect(recPanel.locator('[data-testid="music-song"]')).toHaveCount(4);
+    await expect(recPanel.locator('.music-song').first()).toContainText('二次元心动');
+    await expect(recPanel.locator('.music-panel__sub')).toContainText('#二次元');
+    await expect(recPanel.locator('.music-panel__sub')).toContainText('#可爱');
+    await expect(recPanel.locator('.music-panel__hint')).toContainText('播放几首歌后');
+
+    // 播放推荐第一首，记录历史与标签后推荐自动刷新
+    await recPanel.locator('[data-testid="music-song"]').first().locator('.music-song__main').click();
+    await expect(card).toHaveAttribute('data-status', 'playing');
+    await expect(card).toHaveAttribute('data-source', 'online');
+    await expect(page.locator('[data-testid="music-title"]')).toContainText('二次元心动');
+    await expect(page.locator('.mp-source')).toContainText('在线播放');
+    await expect(page.locator('.mp-cover__disc')).toHaveClass(/is-spinning/);
+    await expect(page.locator('[data-testid="music-play"]')).toHaveAttribute('aria-label', '暂停');
+
+    await page.locator('[data-testid="music-play"]').click();
+    await expect(card).toHaveAttribute('data-status', 'paused');
+    await page.locator('[data-testid="music-play"]').click();
+    await expect(card).toHaveAttribute('data-status', 'playing');
+
+    await expect
+      .poll(async () =>
+        page.evaluate(() => JSON.parse(localStorage.getItem('peachy.v1.music') || '{}').history?.[0]?.title),
+      )
+      .toBe('二次元心动');
+    const storedHistory = await page.evaluate(() =>
+      JSON.parse(localStorage.getItem('peachy.v1.music') || '{}'),
+    );
+    expect(storedHistory.history[0].tags).toContain('anime');
+    await expect(recPanel.locator('.music-panel__sub')).toContainText('根据最近在听《二次元心动》');
+    await expect(recPanel.locator('.music-panel__hint')).toContainText('最近听过：二次元心动');
+    await expect(recPanel.locator('[data-testid="music-song"]')).not.toHaveCount(0);
+
+    // 收藏：点推荐列表的小爱心，收藏页出现并可以播放、取消收藏
+    const favSongTitle = await recPanel
+      .locator('[data-testid="music-song"] .music-song__text strong')
+      .first()
+      .innerText();
+    await recPanel.locator('[data-testid="music-song"] .music-fav').first().click();
+    await expect(page.locator('.music-tab[data-tab="favorites"]')).toContainText('1');
+    await page.locator('.music-tab[data-tab="favorites"]').click();
+    const favPanel = page.locator('[data-testid="music-panel-favorites"]');
+    await expect(favPanel).toBeVisible();
+    await expect(favPanel.locator('[data-testid="music-song"]')).toHaveCount(1);
+    await expect(favPanel).toContainText(favSongTitle);
+    const storedFavorites = await page.evaluate(() =>
+      JSON.parse(localStorage.getItem('peachy.v1.music') || '{}').favorites,
+    );
+    expect(storedFavorites).toHaveLength(1);
+    expect(storedFavorites[0].title).toBe(favSongTitle);
+
+    await favPanel.locator('.music-song__main').first().click();
+    await expect(card).toHaveAttribute('data-status', 'playing');
+    await expect(page.locator('[data-testid="music-title"]')).toContainText(favSongTitle);
+    await favPanel.locator('.music-fav').first().click();
+    await expect(page.locator('.music-fav-empty')).toContainText('还没有收藏的歌曲');
+    await expect(favPanel.locator('[data-testid="music-song"]')).toHaveCount(0);
+
+    // TOP 排行榜：酷狗与 Tidal 热歌榜合并去重排名
+    await page.locator('.music-tab[data-tab="top"]').click();
+    const topPanel = page.locator('[data-testid="music-panel-top"]');
+    await expect(topPanel.locator('[data-testid="music-song"]')).toHaveCount(5);
+    await expect(topPanel.locator('.music-panel__sub')).toContainText('酷狗 × Tidal');
+    const topFirst = topPanel.locator('[data-testid="music-song"]').first();
+    await expect(topFirst).toContainText('偏爱');
+    await expect(topFirst.locator('.music-song__rank')).toHaveText('1');
+    const topTidal = topPanel.locator('[data-testid="music-song"]').nth(1);
+    await expect(topTidal).toContainText('热爱105°C的你');
+    await expect(topTidal).toHaveAttribute('data-source', 'tidal');
+    await topTidal.locator('.music-song__main').click();
+    await expect(card).toHaveAttribute('data-status', 'playing');
+    await expect(page.locator('[data-testid="music-title"]')).toContainText('热爱105°C的你');
+
+    // 搜索歌曲与快捷搜索
+    await page.locator('.music-tab[data-tab="recommend"]').click();
+    await page.locator('#music-search-input').fill('周杰伦');
+    await page.locator('.music-search__btn').click();
+    const searchResult = page.locator('.music-search-result');
+    await expect(searchResult).toBeVisible();
+    await expect(searchResult.locator('[data-testid="music-song"]')).toHaveCount(3);
+    await expect(searchResult).toContainText('晴天');
+    await searchResult.locator('[data-testid="music-song"]').first().locator('.music-song__main').click();
+    await expect(card).toHaveAttribute('data-status', 'playing');
+    await expect(page.locator('[data-testid="music-title"]')).toContainText('晴天');
+
+    await page.locator('.music-quick__chip', { hasText: '古风' }).click();
+    await expect(searchResult).toContainText('牵丝戏');
+    await searchResult.locator('.music-link-btn').click();
+    await expect(searchResult).toHaveCount(0);
+
+    expect(calls.some((call) => call.msg === '热歌榜' && call.source === 'kg')).toBe(true);
+    expect(calls.some((call) => call.msg === '热歌榜' && call.source === 'tidal')).toBe(true);
+    expect(calls.some((call) => call.msg === '二次元')).toBe(true);
+    expect(calls.some((call) => call.source === 'tidal' && call.n === 1)).toBe(true);
+    expect(calls.every((call) => call.key === 'uRedDLPCaHqLgMYazRe')).toBe(true);
+  });
+
+  test('音乐播放器：接口不可用时本地旋律兜底、收藏持久化与音量记忆', async ({ page }) => {
+    await page.route('**/api.yaohud.cn/**', (route) => route.abort());
+    await page.goto('/');
+    await page.locator('.entry-choice--game').click();
+
+    const card = page.locator('[data-testid="music-card"]');
+    await expect(card).toBeVisible();
+    await expect(card).toHaveAttribute('data-status', 'idle');
+    await expect(page.locator('.music-hero')).toBeVisible();
+    await expect(page.locator('[data-testid="music-panel-recommend"]')).toContainText('音乐接口网络连接失败');
+    await page.locator('.music-tab[data-tab="top"]').click();
+    await expect(page.locator('[data-testid="music-panel-top"]')).toContainText('音乐接口网络连接失败');
+    await page.locator('.music-tab[data-tab="recommend"]').click();
 
     // 网络不可用时自动切换成本地旋律
     await page.locator('[data-testid="music-play"]').click();
     await expect(card).toHaveAttribute('data-status', 'playing');
     await expect(card).toHaveAttribute('data-source', 'local');
-    await expect(page.locator('[data-testid="music-play"]')).toHaveAttribute('aria-label', '暂停');
     await expect(page.locator('.mp-source')).toContainText('本地旋律');
     await expect(page.locator('.mp-message')).toContainText('本地旋律');
     await expect(page.locator('.mp-cover__disc')).toHaveClass(/is-spinning/);
+    await expect(page.locator('[data-testid="music-title"]')).toContainText('青花瓷');
+    await expect(page.locator('[data-testid="music-play"]')).toHaveAttribute('aria-label', '暂停');
 
     await page.locator('[data-testid="music-play"]').click();
     await expect(card).toHaveAttribute('data-status', 'paused');
@@ -157,19 +371,14 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await page.locator('[data-testid="music-play"]').click();
     await expect(card).toHaveAttribute('data-status', 'playing');
 
-    // 下一首 / 播放列表切歌 / 再点当前曲目暂停
-    await page.locator('button[aria-label="下一首"]').click();
-    await expect(page.locator('[data-testid="music-title"]')).toContainText('小星星');
-    await expect(card).toHaveAttribute('data-status', 'playing');
-    await page.locator('.mp-track', { hasText: '晴天' }).click();
-    await expect(page.locator('[data-testid="music-title"]')).toContainText('晴天');
-    await expect(card).toHaveAttribute('data-source', 'local');
-    await page.locator('.mp-track.is-active').click();
-    await expect(card).toHaveAttribute('data-status', 'paused');
-    await page.locator('.mp-track.is-active').click();
-    await expect(card).toHaveAttribute('data-status', 'playing');
-    await page.locator('button[aria-label="上一首"]').click();
-    await expect(page.locator('[data-testid="music-title"]')).toContainText('双截棍');
+    // 播放器收藏按钮
+    await page.locator('.mp-fav').click();
+    await expect(page.locator('.mp-fav')).toHaveClass(/is-active/);
+    await expect
+      .poll(async () =>
+        page.evaluate(() => JSON.parse(localStorage.getItem('peachy.v1.music') || '{}').favorites?.length || 0),
+      )
+      .toBe(1);
 
     // 静音与音量持久化
     const readVolume = () =>
@@ -186,7 +395,6 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await page.locator('button[aria-label="取消静音"]').click();
     await expect(page.locator('button[aria-label="静音"]')).toBeVisible();
     await expect.poll(async () => Number(await readVolume())).toBeGreaterThan(0.5);
-
     await page.locator('#music-volume').evaluate((el) => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
       setter.call(el, '0.35');
@@ -197,67 +405,12 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await page.reload();
     await page.locator('.entry-choice--game').click();
     await expect(page.locator('#music-volume')).toHaveValue('0.35');
+    await page.locator('.music-tab[data-tab="favorites"]').click();
+    const favPanel = page.locator('[data-testid="music-panel-favorites"]');
+    await expect(favPanel.locator('[data-testid="music-song"]')).toHaveCount(1);
+    await expect(favPanel).toContainText('青花瓷');
     await page.locator('.game-back').click();
     await expect(page.locator('.entry-choice')).toHaveCount(3);
-  });
-
-  test('音乐播放器：在线试听、搜索歌曲、快捷搜索与暂停继续', async ({ page }) => {
-    const wav = makeWav(20);
-    await page.route('**/itunes.apple.com/**', async (route) => {
-      const url = new URL(route.request().url());
-      const term = url.searchParams.get('term') || '';
-      const trackId = 1000 + Array.from(term).reduce((sum, char) => sum + char.codePointAt(0), 0);
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          results: [
-            {
-              trackId,
-              trackName: `${term} 试听版`,
-              artistName: '测试歌手',
-              previewUrl: 'https://audio.test/tone.wav',
-              artworkUrl100: '',
-              primaryGenreName: 'Mandopop',
-            },
-          ],
-        }),
-      });
-    });
-    await page.route('**/audio.test/tone.wav', (route) =>
-      route.fulfill({ status: 200, contentType: 'audio/wav', body: wav }),
-    );
-    await page.goto('/');
-    await page.locator('.entry-choice--game').click();
-
-    const card = page.locator('[data-testid="music-card"]');
-    await page.locator('[data-testid="music-play"]').click();
-    await expect(card).toHaveAttribute('data-status', 'playing');
-    await expect(card).toHaveAttribute('data-source', 'online');
-    await expect(page.locator('.mp-source')).toContainText('在线试听');
-
-    await page.locator('[data-testid="music-play"]').click();
-    await expect(card).toHaveAttribute('data-status', 'paused');
-    await page.locator('[data-testid="music-play"]').click();
-    await expect(card).toHaveAttribute('data-status', 'playing');
-
-    // 输入框搜索
-    await page.locator('#music-search-input').fill('周杰伦');
-    await page.locator('.mp-search__btn').click();
-    await expect(page.locator('.mp-result')).toHaveCount(1);
-    await expect(page.locator('.mp-result')).toContainText('周杰伦 试听版');
-    await expect(page.locator('.mp-result')).toContainText('测试歌手');
-    await page.locator('.mp-result').click();
-    await expect(page.locator('[data-testid="music-title"]')).toContainText('周杰伦 试听版');
-    await expect(card).toHaveAttribute('data-status', 'playing');
-    await expect(card).toHaveAttribute('data-source', 'online');
-
-    // 快捷搜索
-    await page.locator('.mp-quick__chip', { hasText: '孤勇者' }).click();
-    await expect(page.locator('.mp-result')).toContainText('孤勇者 试听版');
-    await page.locator('.mp-result').click();
-    await expect(page.locator('[data-testid="music-title"]')).toContainText('孤勇者 试听版');
-    await expect(card).toHaveAttribute('data-status', 'playing');
   });
 
   test('记录页：天使娘安慰、恶魔娘骂人、左右箭头按顺序切换方言、换一句、保存记录且不再有邮件功能', async ({ page }) => {

@@ -15,15 +15,30 @@ import {
   pickDialectLine,
 } from '../src/data/dialects';
 import {
+  DEFAULT_RECOMMEND_TAGS,
+  HOT_CHART_QUERY,
   MUSIC_GENRES,
+  MUSIC_TAGS,
   PLAYER_TRACKS,
   QUICK_SEARCHES,
   SYNTH_DURATION,
+  YAOHUD_API_KEY,
+  YAOHUD_ENDPOINTS,
+  buildYaohudUrl,
   classifyMusic,
   createSynthPlayer,
+  deriveMusicTags,
+  fetchHotChart,
+  fetchMusicList,
+  fetchRecommendations,
   formatMusicTime,
   getGenre,
-  searchMusicTracks,
+  getMusicTag,
+  mergeRecentlyPlayed,
+  normalizeYaohudTrack,
+  pickRecommendTagIds,
+  resolveTrackPlayUrl,
+  toggleFavoriteTrack,
 } from '../src/lib/music';
 import {
   RECORD_DB_NAME,
@@ -172,8 +187,9 @@ describe('ZWL：音乐播放器工具', () => {
       expect(track.query).toContain(track.title);
       expect(MUSIC_GENRES[track.genreId]).toBeTruthy();
     });
-    expect(QUICK_SEARCHES.length).toBeGreaterThanOrEqual(5);
-    expect(QUICK_SEARCHES).toContain('青花瓷');
+    expect(QUICK_SEARCHES).toHaveLength(5);
+    expect(QUICK_SEARCHES).toContain('二次元');
+    expect(QUICK_SEARCHES).toContain('甜歌');
   });
 
   it('格式化播放时间，异常输入回退 0:00', () => {
@@ -186,63 +202,315 @@ describe('ZWL：音乐播放器工具', () => {
     expect(formatMusicTime(3599)).toBe('59:59');
   });
 
-  it('searchMusicTracks 调用 iTunes 搜索并过滤无试听条目', async () => {
+  it('根据歌名、歌手与专辑推导音乐标签，未知歌曲回退为流行', () => {
+    expect(deriveMusicTags('青花瓷')).toContain('guofeng');
+    expect(deriveMusicTags({ title: '小星星', artist: '儿歌' })).toContain('cute');
+    expect(deriveMusicTags({ title: '有點甜', artist: '汪苏泷' })).toContain('sweet');
+    expect(deriveMusicTags('随便一首歌')).toEqual(['pop']);
+    expect(deriveMusicTags({ title: '可愛くてごめん', artist: 'HoneyWorks' })).toEqual(
+      expect.arrayContaining(['japanese', 'cute']),
+    );
+    expect(getMusicTag('guofeng').label).toBe('古风');
+    expect(getMusicTag('missing')).toBeNull();
+    expect(Object.keys(MUSIC_TAGS).length).toBeGreaterThanOrEqual(10);
+  });
+
+  it('normalizeYaohudTrack 清洗接口歌曲并拼接 https 封面', () => {
+    const track = normalizeYaohudTrack(
+      {
+        n: 3,
+        name: '青花瓷',
+        singer: '周杰伦',
+        album: '我很忙',
+        image: 'http://imge.kugou.com/a.jpg',
+      },
+      'kg',
+      '周杰伦',
+    );
+    expect(track).toMatchObject({
+      id: 'kg:青花瓷|周杰伦',
+      source: 'kg',
+      query: '周杰伦',
+      index: 3,
+      title: '青花瓷',
+      artist: '周杰伦',
+      album: '我很忙',
+      artwork: 'https://imge.kugou.com/a.jpg',
+      genreId: 'guofeng',
+    });
+    expect(track.tags).toEqual(expect.arrayContaining(['guofeng']));
+    expect(normalizeYaohudTrack({}, 'kg')).toBeNull();
+    expect(normalizeYaohudTrack({ name: '晴天' }, 'tidal', '周杰伦')).toMatchObject({
+      source: 'tidal',
+      artist: '未知歌手',
+    });
+    const tidal = normalizeYaohudTrack(
+      {
+        n: 2,
+        name: '热爱105°C的你',
+        singer: '阿肆',
+        image:
+          'https://api.yaohud.cn/api/music/picture/img.php?t=tidal&id=8c435757-5c33-454a-97c9-3fdec40341d8',
+      },
+      'tidal',
+      '热歌榜',
+    );
+    expect(tidal.artwork).toBe(
+      'https://resources.tidal.com/images/8c435757/5c33/454a/97c9/3fdec40341d8/320x320.jpg',
+    );
+    expect(tidal.artworkAlt).toBe(
+      'https://api.yaohud.cn/api/music/picture/img.php?t=tidal&id=8c435757-5c33-454a-97c9-3fdec40341d8',
+    );
+  });
+
+  it('buildYaohudUrl / fetchMusicList 调用酷狗与 Tidal 搜索接口并带上密钥与 msg', async () => {
+    const url = buildYaohudUrl('kg', { msg: '周杰伦', n: 2 });
+    expect(url).toContain(YAOHUD_ENDPOINTS.kg);
+    expect(url).toContain(`key=${YAOHUD_API_KEY}`);
+    expect(url).toContain('msg=%E5%91%A8%E6%9D%B0%E4%BC%A6');
+    expect(url).toContain('n=2');
+    expect(() => buildYaohudUrl('missing', {})).toThrow('不支持的音乐来源');
+
     const originalFetch = globalThis.fetch;
     const calls = [];
-    globalThis.fetch = async (url) => {
-      calls.push(String(url));
+    globalThis.fetch = async (requestUrl) => {
+      calls.push(String(requestUrl));
       return {
         ok: true,
         status: 200,
         json: async () => ({
-          results: [
-            {
-              trackId: 101,
-              trackName: '晴天',
-              artistName: '周杰伦',
-              previewUrl: 'https://audio.example/qingtian.m4a',
-              artworkUrl100: 'https://img.example/100x100bb.jpg',
-              primaryGenreName: 'Mandopop',
-            },
-            { trackId: 102, trackName: '没有试听', artistName: '某人', previewUrl: '' },
-          ],
+          code: 200,
+          msg: '请求成功',
+          data: {
+            songs: [
+              {
+                n: 1,
+                name: '晴天',
+                singer: '周杰伦',
+                album: '叶惠美',
+                image: 'http://imge.kugou.com/qingtian.jpg',
+              },
+              { n: 2, name: '稻香', singer: '周杰伦', album: '魔杰座' },
+            ],
+          },
         }),
       };
     };
     try {
-      expect(await searchMusicTracks('   ')).toEqual([]);
+      expect(await fetchMusicList('kg', '   ')).toEqual([]);
       expect(calls).toHaveLength(0);
-
-      const results = await searchMusicTracks('晴天 周杰伦', 5);
+      const results = await fetchMusicList('kg', '周杰伦');
       expect(calls).toHaveLength(1);
-      expect(calls[0]).toContain('https://itunes.apple.com/search?term=');
-      expect(calls[0]).toContain('media=music');
-      expect(calls[0]).toContain('limit=5');
-      expect(results).toHaveLength(1);
+      expect(calls[0]).toContain(YAOHUD_ENDPOINTS.kg);
+      expect(calls[0]).toContain(`key=${YAOHUD_API_KEY}`);
+      expect(calls[0]).toContain('msg=%E5%91%A8%E6%9D%B0%E4%BC%A6');
+      expect(results).toHaveLength(2);
       expect(results[0]).toMatchObject({
-        id: 'itunes-101',
+        id: 'kg:晴天|周杰伦',
+        source: 'kg',
+        query: '周杰伦',
+        index: 1,
         title: '晴天',
         artist: '周杰伦',
-        previewUrl: 'https://audio.example/qingtian.m4a',
-        artwork: 'https://img.example/300x300bb.jpg',
-        genreName: 'Mandopop',
-        genreId: 'pop',
-        query: '晴天 周杰伦',
-        source: 'itunes',
+        artwork: 'https://imge.kugou.com/qingtian.jpg',
       });
+      expect(results[0].tags).toContain('classic');
     } finally {
       globalThis.fetch = originalFetch;
     }
   });
 
-  it('searchMusicTracks 在 HTTP 异常时抛错', async () => {
+  it('音乐接口返回密钥错误或 HTTP 异常时抛出中文错误', async () => {
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
     try {
-      await expect(searchMusicTracks('晴天')).rejects.toThrow('503');
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ code: 403, msg: '请求密钥KEY不正确！', data: null }),
+      });
+      await expect(fetchMusicList('tidal', '晴天')).rejects.toThrow('请求密钥KEY不正确');
+      globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
+      await expect(fetchMusicList('kg', '晴天')).rejects.toThrow('503');
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it('fetchHotChart 同时请求酷狗与 Tidal 热歌榜并合并去重排名', async () => {
+    const calls = [];
+    const fetchImpl = async (requestUrl) => {
+      const url = new URL(String(requestUrl));
+      calls.push(url.toString());
+      const msg = url.searchParams.get('msg');
+      expect(msg).toBe(HOT_CHART_QUERY);
+      const songs = url.pathname.endsWith('/kg')
+        ? [
+            { n: 1, name: '偏爱', singer: '张芸京' },
+            { n: 2, name: '晴天', singer: '周杰伦' },
+          ]
+        : [
+            { n: 1, name: '热爱105°C的你', singer: '阿肆' },
+            { n: 2, name: '晴天', singer: '周杰伦' },
+            { n: 3, name: '四季予你', singer: '程響' },
+          ];
+      return { ok: true, status: 200, json: async () => ({ code: 200, data: { songs } }) };
+    };
+    const result = await fetchHotChart({ fetchImpl });
+    expect(calls).toHaveLength(2);
+    expect(calls.some((item) => item.includes(YAOHUD_ENDPOINTS.kg))).toBe(true);
+    expect(calls.some((item) => item.includes(YAOHUD_ENDPOINTS.tidal))).toBe(true);
+    expect(result.sources).toEqual({ kg: true, tidal: true });
+    expect(result.tracks.map((track) => track.title)).toEqual([
+      '偏爱',
+      '热爱105°C的你',
+      '晴天',
+      '四季予你',
+    ]);
+    expect(result.tracks.map((track) => track.rank)).toEqual([1, 2, 3, 4]);
+    expect(result.tracks[2].source).toBe('kg');
+  });
+
+  it('pickRecommendTagIds 根据近期歌曲标签频次与最近顺序选标签，换一批会轮换', () => {
+    const history = [
+      { id: 'one', tags: ['cute', 'sweet'] },
+      { id: 'two', tags: ['cute', 'guofeng'] },
+    ];
+    expect(pickRecommendTagIds(history, 0, 2)).toEqual(['cute', 'sweet']);
+    expect(pickRecommendTagIds(history, 1, 2)).toEqual(['sweet', 'guofeng']);
+    expect(pickRecommendTagIds([], 0, 2)).toEqual(DEFAULT_RECOMMEND_TAGS.slice(0, 2));
+  });
+
+  it('fetchRecommendations 按标签搜索相似歌曲并排除已听歌曲', async () => {
+    const calls = [];
+    const fetchImpl = async (requestUrl) => {
+      const url = new URL(String(requestUrl));
+      calls.push(url.toString());
+      const msg = url.searchParams.get('msg');
+      const songs =
+        msg === '可爱'
+          ? [
+              { n: 1, name: '甜心', singer: 'A' },
+              { n: 2, name: '可爱', singer: '杨丞琳' },
+            ]
+          : [
+              { n: 1, name: '有点甜', singer: '汪苏泷' },
+              { n: 2, name: '甜心', singer: 'A' },
+            ];
+      return { ok: true, status: 200, json: async () => ({ code: 200, data: { songs } }) };
+    };
+    const history = [{ id: 'kg:甜心|a', title: '甜心', artist: 'A', tags: ['cute', 'sweet'] }];
+    const result = await fetchRecommendations({ history, refresh: 0, options: { fetchImpl } });
+    expect(result.tags).toEqual(['cute', 'sweet']);
+    expect(result.basedOn).toBe('甜心');
+    expect(calls).toHaveLength(2);
+    expect(calls.some((item) => item.includes('msg=%E5%8F%AF%E7%88%B1'))).toBe(true);
+    expect(calls.some((item) => item.includes('msg=%E7%94%9C%E6%AD%8C'))).toBe(true);
+    expect(result.tracks.map((track) => track.title)).toEqual(['可爱', '有点甜']);
+    expect(result.tracks.every((track) => track.id !== 'kg:甜心|a')).toBe(true);
+    expect(result.tracks[0].reasonTag).toBe('cute');
+    expect(result.tracks[1].reasonTag).toBe('sweet');
+  });
+
+  it('resolveTrackPlayUrl 读取详情播放链接，来源失败时搜索兜底并切换另一个接口', async () => {
+    const detailCalls = [];
+    const fetchImpl = async (requestUrl) => {
+      const url = new URL(String(requestUrl));
+      detailCalls.push(url.toString());
+      const msg = url.searchParams.get('msg');
+      const n = url.searchParams.get('n');
+      if (url.pathname.endsWith('/kg')) {
+        if (msg === '周杰伦' && n === '1') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ code: 200, data: { name: '七里香', play_url: 'https://wrong.test/x.mp3' } }),
+          };
+        }
+        if (msg === '晴天 周杰伦' && !n) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              code: 200,
+              data: {
+                songs: [
+                  { n: 1, name: '晴天', singer: '周杰伦' },
+                  { n: 2, name: '晴天', singer: '周杰伦' },
+                ],
+              },
+            }),
+          };
+        }
+        if (msg === '晴天 周杰伦' && n === '1') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              code: 200,
+              data: { name: '晴天', play_url: 'http://audio.test/qingtian.mp3' },
+            }),
+          };
+        }
+      }
+      throw new Error('not mocked');
+    };
+    const track = { source: 'kg', title: '晴天', artist: '周杰伦', query: '周杰伦', index: 1 };
+    const resolved = await resolveTrackPlayUrl(track, { fetchImpl });
+    expect(resolved).toMatchObject({
+      source: 'kg',
+      url: 'https://audio.test/qingtian.mp3',
+      name: '晴天',
+    });
+    expect(detailCalls.some((item) => item.includes('msg=%E6%99%B4%E5%A4%A9'))).toBe(true);
+
+    const tidalCalls = [];
+    const tidalOnlyFetch = async (requestUrl) => {
+      const url = new URL(String(requestUrl));
+      tidalCalls.push(url.toString());
+      if (!url.pathname.endsWith('/tidal')) throw new Error('酷狗不可用');
+      const msg = url.searchParams.get('msg');
+      const n = url.searchParams.get('n');
+      if (n === '1') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            code: 200,
+            data: { name: '稻香', url: 'https://tidal.test/daoxiang.mp3' },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          code: 200,
+          data: { songs: msg === '热歌榜' ? [] : [{ n: 1, name: '稻香', singer: '周杰伦' }] },
+        }),
+      };
+    };
+    const fallback = await resolveTrackPlayUrl(
+      { source: 'kg', title: '稻香', artist: '周杰伦', query: '周杰伦', index: 1 },
+      { fetchImpl: tidalOnlyFetch },
+    );
+    expect(fallback).toMatchObject({ source: 'tidal', url: 'https://tidal.test/daoxiang.mp3' });
+    expect(tidalCalls.some((item) => item.includes(YAOHUD_ENDPOINTS.tidal))).toBe(true);
+  });
+
+  it('mergeRecentlyPlayed 与 toggleFavoriteTrack 去重并保留最近顺序', () => {
+    const a = { id: 'a', title: 'A' };
+    const b = { id: 'b', title: 'B' };
+    let history = mergeRecentlyPlayed([], a);
+    history = mergeRecentlyPlayed(history, b);
+    history = mergeRecentlyPlayed(history, a);
+    expect(history.map((item) => item.id)).toEqual(['a', 'b']);
+
+    let favorites = toggleFavoriteTrack([], a);
+    expect(favorites.map((item) => item.id)).toEqual(['a']);
+    favorites = toggleFavoriteTrack(favorites, b);
+    expect(favorites.map((item) => item.id)).toEqual(['b', 'a']);
+    favorites = toggleFavoriteTrack(favorites, a);
+    expect(favorites.map((item) => item.id)).toEqual(['b']);
   });
 
   it('本地旋律播放器在无浏览器音频环境下安全返回 null', () => {

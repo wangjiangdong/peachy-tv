@@ -1,4 +1,4 @@
-// ZWL · 音乐播放器：歌曲分类、在线试听搜索与本地旋律合成
+// ZWL · 次元音乐盒：妖狐音乐接口（酷狗 / Tidal）、标签推荐、热门榜单与本地旋律兜底
 
 export const MUSIC_GENRES = {
   guofeng: { id: 'guofeng', label: '古风', color: '#67C9B7' },
@@ -37,7 +37,435 @@ export const PLAYER_TRACKS = [
   { id: 'guyongzhe', title: '孤勇者', artist: '陈奕迅', query: '孤勇者 陈奕迅', genreId: 'cool' },
 ];
 
-export const QUICK_SEARCHES = ['青花瓷', '小星星', '双截棍', '晴天', '孤勇者'];
+export const QUICK_SEARCHES = ['二次元', '甜歌', '古风', '周杰伦', '治愈'];
+
+// ---------- 妖狐音乐接口 ----------
+
+export const YAOHUD_API_KEY = 'uRedDLPCaHqLgMYazRe';
+export const YAOHUD_ENDPOINTS = {
+  kg: 'https://api.yaohud.cn/api/music/kg',
+  tidal: 'https://api.yaohud.cn/api/music/tidal',
+};
+export const MUSIC_SOURCES = {
+  kg: { id: 'kg', label: '酷狗', color: '#6FA8FF' },
+  tidal: { id: 'tidal', label: 'Tidal', color: '#9B7BFF' },
+};
+export const HOT_CHART_QUERY = '热歌榜';
+
+export const MUSIC_TAGS = {
+  anime: { id: 'anime', label: '二次元', query: '二次元', color: '#A78BFA', emoji: '✨' },
+  cute: { id: 'cute', label: '可爱', query: '可爱', color: '#FF8FB8', emoji: '🎀' },
+  sweet: { id: 'sweet', label: '甜歌', query: '甜歌', color: '#FF9FC8', emoji: '🍬' },
+  guofeng: { id: 'guofeng', label: '古风', query: '古风', color: '#6FC9B5', emoji: '🏮' },
+  healing: { id: 'healing', label: '治愈', query: '治愈', color: '#7FD2FF', emoji: '🌈' },
+  japanese: { id: 'japanese', label: '日系', query: '日语', color: '#FF9FC8', emoji: '🌸' },
+  cantonese: { id: 'cantonese', label: '粤语', query: '粤语', color: '#8BC7FF', emoji: '🎐' },
+  rock: { id: 'rock', label: '摇滚', query: '摇滚', color: '#F48FB1', emoji: '🎸' },
+  rap: { id: 'rap', label: '说唱', query: '说唱', color: '#7C78E8', emoji: '🎤' },
+  folk: { id: 'folk', label: '民谣', query: '民谣', color: '#9DC8A9', emoji: '🍃' },
+  sad: { id: 'sad', label: '伤感', query: '伤感', color: '#7FA8E8', emoji: '🌧️' },
+  classic: { id: 'classic', label: '经典', query: '经典老歌', color: '#B8A1E8', emoji: '📼' },
+  pop: { id: 'pop', label: '流行', query: '流行', color: '#B49BFF', emoji: '💜' },
+};
+
+export const DEFAULT_RECOMMEND_TAGS = ['anime', 'cute', 'sweet'];
+
+const TAG_RULES = [
+  ['anime', /(二次元|动漫|动画|番剧|进击的巨人|龙族|鬼灭|火影|海贼|柯南|初音|洛天依|vocaloid|泽野|米津|yoasobi|aimer|lisa|eva|原声|ost)/i],
+  ['japanese', /[\u3040-\u30ff]|日语|日文|宇多田|米津玄師|radwimps|あいみょん|ado|one last kiss/i],
+  ['guofeng', /(古风|国风|戏腔|汉服|琵琶|古筝|笛子|二胡|青花瓷|兰亭序|发如雪|牵丝戏|半壶纱|红昭愿|九张机|明月|长安|江山|红尘|相思|桃花|江湖|一曲|白衣)/],
+  ['cute', /(可爱|可愛|甜|萌|糖果|棉花糖|小星星|恋爱|爱你|告白|喜欢|甜心|少女|心跳|草莓|可爱くて|kawaii|sweet|love|baby)/i],
+  ['sweet', /(有点甜|恋爱|甜|心动|告白|小幸运|满满|幸福|在一起|给你|圈住)/],
+  ['rock', /(摇滚|乐队|吉他|rock|王妃|萧敬腾|回春丹|着魔|怒放|嘶吼|鲜花)/i],
+  ['rap', /(说唱|rap|hip-hop|hiphop|嘻哈|mc|厂牌|punchline)/i],
+  ['folk', /(民谣|南方|北方|远方|故乡|赵雷|宋冬野|陈粒|房东的猫|马頔|柳爽)/],
+  ['sad', /(伤感|分手|眼泪|孤单|遗憾|难过|想念|回忆|离别|失去|痛|哭|我怀念的|说好的幸福|哪里都是你|恋人)/],
+  ['healing', /(治愈|温暖|阳光|微风|春天|樱花|小幸运|勇气|明天|希望|healing|自愈)/i],
+  ['cantonese', /(粤语|港乐|陈奕迅|容祖儿|杨千嬅|李克勤|beyond|twins|张敬轩)/i],
+  ['classic', /(经典|老歌|怀旧|周杰伦|邓丽君|张学友|王菲|刘德华|林俊杰|孙燕姿|蔡依林|she|s.h.e)/i],
+  ['pop', /(流行|pop|华语|mandopop)/i],
+];
+
+function normalizeKey(text) {
+  return String(text ?? '')
+    .toLowerCase()
+    .replace(/[\s\-_/·.,，。!！?？'"“”‘’()（）[\]【】]/g, '');
+}
+
+function toHttpsUrl(value) {
+  const url = String(value ?? '').trim();
+  if (!url) return '';
+  if (url.startsWith('http://')) return `https://${url.slice(7)}`;
+  return url;
+}
+
+// Tidal 封面代理返回的 id 实际是 Tidal 官方图片 UUID，可直接还原为官方 CDN 地址
+function buildTidalDirectArtwork(url) {
+  const text = String(url ?? '');
+  if (!/tidal/i.test(text)) return '';
+  const match = text.match(
+    /([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/,
+  );
+  if (!match) return '';
+  return `https://resources.tidal.com/images/${match[1].replace(/-/g, '/')}/320x320.jpg`;
+}
+
+export function deriveMusicTags(input) {
+  const source = input && typeof input === 'object'
+    ? [input.title, input.artist, input.album, input.genreName].filter(Boolean).join(' ')
+    : String(input ?? '');
+  const tags = [];
+  for (const [id, pattern] of TAG_RULES) {
+    if (pattern.test(source) && !tags.includes(id)) tags.push(id);
+  }
+  if (!tags.length) tags.push('pop');
+  return tags.slice(0, 4);
+}
+
+export function getMusicTag(id) {
+  return MUSIC_TAGS[id] || null;
+}
+
+function genreFromTags(tags) {
+  if (tags.includes('guofeng')) return 'guofeng';
+  if (tags.includes('cute') || tags.includes('sweet') || tags.includes('anime')) return 'cute';
+  if (tags.includes('rock') || tags.includes('rap')) return 'cool';
+  return 'pop';
+}
+
+export function normalizeYaohudTrack(rawSong, source = 'kg', query = '') {
+  if (!rawSong || typeof rawSong !== 'object') return null;
+  const title = String(rawSong.name ?? rawSong.title ?? rawSong.songname ?? '').trim();
+  if (!title) return null;
+  const artist =
+    String(rawSong.singer ?? rawSong.artist ?? rawSong.author ?? '').trim() || '未知歌手';
+  const album = String(rawSong.album ?? '').trim();
+  const index = Math.max(0, Math.floor(Number(rawSong.n ?? rawSong.index ?? 0) || 0));
+  const safeSource = YAOHUD_ENDPOINTS[source] ? source : 'kg';
+  const rawArtwork = toHttpsUrl(rawSong.image || rawSong.cover || rawSong.pic || rawSong.artwork || '');
+  const tidalDirect = safeSource === 'tidal' ? buildTidalDirectArtwork(rawArtwork) : '';
+  const artwork = tidalDirect || rawArtwork;
+  const artworkAlt = tidalDirect ? rawArtwork : '';
+  const tags = deriveMusicTags({ title, artist, album });
+  const id = `${safeSource}:${normalizeKey(title)}|${normalizeKey(artist)}`;
+  return {
+    id,
+    source: safeSource,
+    query: String(query || '').trim(),
+    index,
+    title,
+    artist,
+    album,
+    artwork,
+    artworkAlt,
+    tags,
+    genreId: genreFromTags(tags),
+    duration: Number(rawSong.duration) > 0 ? Number(rawSong.duration) : 0,
+  };
+}
+
+function parseSongText(text, source, query) {
+  const lines = String(text ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const songs = [];
+  for (const line of lines) {
+    const match = line.match(/^(\d+)\s*[:：]\s*(.+?)\s*[—–-]\s*(.+?)(?:\s*\*\s*(.+?))?(?:\[收费\])?$/);
+    if (!match) continue;
+    songs.push({
+      n: Number(match[1]),
+      name: match[2].trim(),
+      singer: match[3].trim(),
+      album: (match[4] || '').trim(),
+    });
+  }
+  return songs
+    .map((song) => normalizeYaohudTrack(song, source, query))
+    .filter(Boolean);
+}
+
+export function buildYaohudUrl(source, params = {}, key = YAOHUD_API_KEY) {
+  const endpoint = YAOHUD_ENDPOINTS[source];
+  if (!endpoint) throw new Error('不支持的音乐来源');
+  const url = new URL(endpoint);
+  url.searchParams.set('key', String(params.key || key || ''));
+  if (params.msg !== undefined && params.msg !== null && String(params.msg).trim()) {
+    url.searchParams.set('msg', String(params.msg).trim());
+  }
+  if (params.n !== undefined && params.n !== null && params.n !== '' && Number(params.n) > 0) {
+    url.searchParams.set('n', String(Math.floor(Number(params.n))));
+  }
+  if (params.g !== undefined && params.g !== null && params.g !== '' && Number(params.g) > 0) {
+    url.searchParams.set('g', String(Math.floor(Number(params.g))));
+  }
+  return url.toString();
+}
+
+const MUSIC_QUEUE_GAP = 280;
+
+function delay(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+let musicQueue = Promise.resolve();
+
+function enqueueMusicRequest(task, gap = MUSIC_QUEUE_GAP) {
+  const run = musicQueue.then(task, task);
+  musicQueue = run.then(
+    () => delay(gap),
+    () => delay(gap),
+  );
+  return run;
+}
+
+export async function yaohudRequest(source, params = {}, options = {}) {
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  if (typeof fetchImpl !== 'function') throw new Error('当前环境不支持网络请求');
+  const baseUrl = buildYaohudUrl(source, params, options.key);
+  const gap = options.fetchImpl ? 0 : options.gap ?? MUSIC_QUEUE_GAP;
+  const maxAttempts = Math.max(1, Number(options.attempts) || 2);
+  return enqueueMusicRequest(async () => {
+    let lastError = null;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const url = new URL(baseUrl);
+      if (attempt > 0) url.searchParams.set('_t', String(Date.now()));
+      let signal;
+      try {
+        signal =
+          typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+            ? AbortSignal.timeout(options.timeout ?? 18000)
+            : undefined;
+      } catch {
+        signal = undefined;
+      }
+      let response;
+      try {
+        response = await fetchImpl(url.toString(), {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal,
+        });
+      } catch (error) {
+        lastError = error;
+        if (attempt < maxAttempts - 1) {
+          await delay(450 + attempt * 350);
+          continue;
+        }
+        throw new Error('音乐接口网络连接失败，请稍后重试');
+      }
+      if (!response || !response.ok) {
+        const status = response?.status ?? '网络错误';
+        lastError = new Error(`音乐接口请求失败（HTTP ${status}）`);
+        if ((!response || Number(status) >= 500) && attempt < maxAttempts - 1) {
+          await delay(450 + attempt * 350);
+          continue;
+        }
+        throw lastError;
+      }
+      let payload;
+      try {
+        payload = await response.json();
+      } catch {
+        lastError = new Error('音乐接口返回了无法解析的数据');
+        if (attempt < maxAttempts - 1) {
+          await delay(450 + attempt * 350);
+          continue;
+        }
+        throw lastError;
+      }
+      if (!payload || Number(payload.code) !== 200) {
+        const message = String(payload?.msg || '音乐接口返回异常');
+        throw new Error(message);
+      }
+      return payload;
+    }
+    throw lastError || new Error('音乐接口请求失败');
+  }, gap);
+}
+
+export async function fetchMusicList(source, rawQuery, options = {}) {
+  const query = String(rawQuery ?? '').trim();
+  if (!query) return [];
+  const payload = await yaohudRequest(source, { msg: query }, options);
+  const data = payload.data || {};
+  const rawSongs = Array.isArray(data.songs) ? data.songs : [];
+  const tracks = rawSongs
+    .map((song) => normalizeYaohudTrack(song, source, query))
+    .filter(Boolean);
+  if (tracks.length) return tracks;
+  return parseSongText(data.text, source, query);
+}
+
+function trackDedupeKey(track) {
+  return `${normalizeKey(track.title)}|${normalizeKey(track.artist)}`;
+}
+
+export async function fetchHotChart(options = {}) {
+  const [kgResult, tidalResult] = await Promise.allSettled([
+    fetchMusicList('kg', HOT_CHART_QUERY, options),
+    fetchMusicList('tidal', HOT_CHART_QUERY, options),
+  ]);
+  const kgTracks = kgResult.status === 'fulfilled' ? kgResult.value : [];
+  const tidalTracks = tidalResult.status === 'fulfilled' ? tidalResult.value : [];
+  if (!kgTracks.length && !tidalTracks.length) {
+    const reason = kgResult.status === 'rejected' ? kgResult.reason : tidalResult.reason;
+    throw new Error(reason?.message || '热门榜单暂时无法获取');
+  }
+  const merged = [];
+  const seen = new Set();
+  const max = Math.max(kgTracks.length, tidalTracks.length);
+  for (let i = 0; i < max; i += 1) {
+    for (const item of [kgTracks[i], tidalTracks[i]]) {
+      if (!item) continue;
+      const key = trackDedupeKey(item);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push({ ...item, rank: merged.length + 1 });
+    }
+  }
+  return {
+    tracks: merged.slice(0, 24),
+    sources: {
+      kg: kgTracks.length > 0,
+      tidal: tidalTracks.length > 0,
+    },
+  };
+}
+
+export function pickRecommendTagIds(history = [], refresh = 0, limit = 2) {
+  const recent = Array.isArray(history) ? history.slice(0, 10) : [];
+  const counts = new Map();
+  const recency = new Map();
+  recent.forEach((track, index) => {
+    const rawTags = Array.isArray(track?.tags) ? track.tags : deriveMusicTags(track || {});
+    const tags = rawTags.filter((id) => MUSIC_TAGS[id]);
+    tags.forEach((tagId, tagIndex) => {
+      counts.set(tagId, (counts.get(tagId) || 0) + 1);
+      if (!recency.has(tagId)) recency.set(tagId, index * 10 + tagIndex);
+    });
+  });
+  let ranked = [...counts.keys()].sort(
+    (a, b) => counts.get(b) - counts.get(a) || recency.get(a) - recency.get(b) || a.localeCompare(b),
+  );
+  if (!ranked.length) ranked = [...DEFAULT_RECOMMEND_TAGS];
+  for (const id of DEFAULT_RECOMMEND_TAGS) {
+    if (!ranked.includes(id)) ranked.push(id);
+  }
+  for (const id of Object.keys(MUSIC_TAGS)) {
+    if (ranked.length >= limit + 2) break;
+    if (!ranked.includes(id)) ranked.push(id);
+  }
+  const offset = ((Math.floor(Number(refresh) || 0) % ranked.length) + ranked.length) % ranked.length;
+  const count = Math.min(Math.max(1, Number(limit) || 2), ranked.length);
+  return Array.from({ length: count }, (_, i) => ranked[(offset + i) % ranked.length]);
+}
+
+export async function fetchRecommendations({ history = [], refresh = 0, options = {} } = {}) {
+  const tagIds = pickRecommendTagIds(history, refresh, 2);
+  const results = await Promise.allSettled(
+    tagIds.map((tagId) => fetchMusicList('kg', MUSIC_TAGS[tagId].query, options)),
+  );
+  const seen = new Set((Array.isArray(history) ? history : []).map((track) => track?.id).filter(Boolean));
+  const tracks = [];
+  let failure = null;
+  results.forEach((result, index) => {
+    if (result.status !== 'fulfilled') {
+      failure = result.reason;
+      return;
+    }
+    for (const track of result.value) {
+      if (seen.has(track.id)) continue;
+      seen.add(track.id);
+      tracks.push({ ...track, reasonTag: tagIds[index] });
+    }
+  });
+  if (!tracks.length && results.every((result) => result.status === 'rejected')) {
+    const fallbackTracks = await fetchMusicList('tidal', MUSIC_TAGS[tagIds[0]].query, options);
+    for (const track of fallbackTracks) {
+      if (seen.has(track.id)) continue;
+      seen.add(track.id);
+      tracks.push({ ...track, reasonTag: tagIds[0] });
+    }
+  }
+  if (!tracks.length && results.every((result) => result.status === 'rejected')) {
+    throw new Error(failure?.message || '推荐暂时无法获取');
+  }
+  return {
+    tracks: tracks.slice(0, 12),
+    tags: tagIds,
+    basedOn: Array.isArray(history) && history[0] ? history[0].title || '' : '',
+  };
+}
+
+export async function fetchTrackDetail(source, query, index, options = {}) {
+  const payload = await yaohudRequest(source, { msg: query, n: index }, options);
+  const data = payload.data || {};
+  return {
+    source,
+    name: String(data.name ?? '').trim(),
+    artist: String(data.singer ?? data.artist ?? '').trim(),
+    url: toHttpsUrl(data.play_url || data.url || data.playUrl || data.src || ''),
+    artwork: toHttpsUrl(data.cover || data.pic || data.image || ''),
+    duration: Number(data.duration) > 0 ? Number(data.duration) : 0,
+  };
+}
+
+function nameMatches(a, b) {
+  const left = normalizeKey(a);
+  const right = normalizeKey(b);
+  if (!left || !right) return false;
+  return left === right || left.includes(right) || right.includes(left);
+}
+
+export async function resolveTrackPlayUrl(track, options = {}) {
+  if (!track || track.localOnly) return null;
+  const order = track.source === 'tidal' ? ['tidal', 'kg'] : ['kg', 'tidal'];
+  for (const source of order) {
+    if (track.source === source && track.query && Number(track.index) > 0) {
+      try {
+        const detail = await fetchTrackDetail(source, track.query, track.index, options);
+        if (detail.url && (!detail.name || nameMatches(detail.name, track.title))) {
+          return { ...detail, source };
+        }
+      } catch {
+        // 换搜索兜底
+      }
+    }
+    const searchQuery = `${track.title} ${track.artist && track.artist !== '未知歌手' ? track.artist : ''}`.trim();
+    try {
+      const list = await fetchMusicList(source, searchQuery, options);
+      const match = list.find((item) => nameMatches(item.title, track.title)) || list[0];
+      if (!match) continue;
+      const detail = await fetchTrackDetail(source, match.query, match.index, options);
+      if (detail.url) return { ...detail, source };
+    } catch {
+      // 尝试下一个来源
+    }
+  }
+  return null;
+}
+
+export function mergeRecentlyPlayed(history, track, max = 12) {
+  if (!track || !track.id) return Array.isArray(history) ? history.slice(0, max) : [];
+  const list = Array.isArray(history) ? history : [];
+  return [track, ...list.filter((item) => item && item.id !== track.id)].slice(0, max);
+}
+
+export function toggleFavoriteTrack(favorites, track) {
+  const list = Array.isArray(favorites) ? favorites : [];
+  if (!track || !track.id) return list;
+  if (list.some((item) => item.id === track.id)) {
+    return list.filter((item) => item.id !== track.id);
+  }
+  return [track, ...list];
+}
+
+export function isFavoriteTrack(favorites, id) {
+  return Array.isArray(favorites) && favorites.some((item) => item.id === id);
+}
 
 export function formatMusicTime(seconds) {
   const value = Number(seconds);
@@ -48,38 +476,7 @@ export function formatMusicTime(seconds) {
   return `${minutes}:${String(rest).padStart(2, '0')}`;
 }
 
-export async function searchMusicTracks(query, limit = 8) {
-  const term = String(query ?? '').trim();
-  if (!term) return [];
-  const count = Math.min(Math.max(1, Number(limit) || 8), 25);
-  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&limit=${count}`;
-  const response = await fetch(url, {
-    headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(6000),
-  });
-  if (!response.ok) throw new Error(`音乐搜索失败（HTTP ${response.status}）`);
-  const data = await response.json();
-  const results = Array.isArray(data?.results) ? data.results : [];
-  return results
-    .filter((item) => item && item.previewUrl)
-    .map((item, index) => {
-      const title = item.trackName || term;
-      const genre = classifyMusic(title, item.primaryGenreName || '');
-      return {
-        id: `itunes-${item.trackId ?? item.collectionId ?? index}`,
-        title,
-        artist: item.artistName || '未知歌手',
-        previewUrl: item.previewUrl,
-        artwork: item.artworkUrl100
-          ? String(item.artworkUrl100).replace('100x100bb', '300x300bb')
-          : '',
-        genreName: item.primaryGenreName || '',
-        genreId: genre.id,
-        query: term,
-        source: 'itunes',
-      };
-    });
-}
+// ---------- 本地旋律兜底 ----------
 
 const SYNTH_PATTERNS = {
   guofeng: {
@@ -114,7 +511,7 @@ const SYNTH_PATTERNS = {
 
 export const SYNTH_DURATION = 96;
 
-// 本地旋律播放器：在线试听不可用时的兜底，支持播放 / 暂停 / 音量 / 进度
+// 本地旋律播放器：音乐接口不可用时的兜底，支持播放 / 暂停 / 音量 / 进度
 export function createSynthPlayer(genreId, { volume = 0.8 } = {}) {
   if (typeof window === 'undefined') return null;
   const AudioCtor = window.AudioContext || window.webkitAudioContext;

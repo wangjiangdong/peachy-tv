@@ -2,75 +2,329 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Disc3,
-  ListMusic,
+  Heart,
   LoaderCircle,
   Music2,
   Pause,
   Play,
+  RefreshCw,
   Search,
   SkipBack,
   SkipForward,
+  Sparkles,
+  Trophy,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import ZwlLogo from '../ZwlLogo';
+import AnimeGirl from './AnimeGirl';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import { STORAGE_KEYS } from '../../lib/theme';
 import {
+  MUSIC_GENRES,
+  MUSIC_SOURCES,
+  MUSIC_TAGS,
   PLAYER_TRACKS,
   QUICK_SEARCHES,
   classifyMusic,
   createSynthPlayer,
+  deriveMusicTags,
+  fetchHotChart,
+  fetchMusicList,
+  fetchRecommendations,
   formatMusicTime,
   getGenre,
-  searchMusicTracks,
+  getMusicTag,
+  isFavoriteTrack,
+  mergeRecentlyPlayed,
+  resolveTrackPlayUrl,
+  toggleFavoriteTrack,
 } from '../../lib/music';
 
+const FALLBACK_TRACK = {
+  ...PLAYER_TRACKS[0],
+  id: 'fallback-qinghuaci',
+  source: 'kg',
+  query: '青花瓷 周杰伦',
+  index: 0,
+  album: '',
+  artwork: '',
+  tags: deriveMusicTags(PLAYER_TRACKS[0].title),
+  playedAt: 0,
+};
+
+const TAB_DEFS = [
+  { id: 'recommend', label: '推荐', icon: Sparkles },
+  { id: 'top', label: 'TOP排行榜', icon: Trophy },
+  { id: 'favorites', label: '收藏', icon: Heart },
+];
+
+function sanitizeMusicTrack(value) {
+  if (!value || typeof value !== 'object') return null;
+  const title = String(value.title || '').trim();
+  if (!title) return null;
+  const artist = String(value.artist || '未知歌手').trim() || '未知歌手';
+  const album = String(value.album || '').trim();
+  const source = value.source === 'tidal' ? 'tidal' : 'kg';
+  const rawTags = Array.isArray(value.tags) ? value.tags.filter((id) => MUSIC_TAGS[id]) : [];
+  const tags = rawTags.length ? rawTags : deriveMusicTags({ title, artist, album });
+  const genreId = MUSIC_GENRES[value.genreId] ? value.genreId : classifyMusic(title).id;
+  return {
+    id: String(value.id || `${source}:${title}|${artist}`),
+    title,
+    artist,
+    album,
+    source,
+    query: String(value.query || `${title} ${artist}`.trim()),
+    index: Number(value.index) > 0 ? Math.floor(Number(value.index)) : 0,
+    artwork: typeof value.artwork === 'string' ? value.artwork : '',
+    artworkAlt: typeof value.artworkAlt === 'string' ? value.artworkAlt : '',
+    tags,
+    genreId,
+    duration: Number(value.duration) > 0 ? Number(value.duration) : 0,
+    playedAt: Number(value.playedAt) > 0 ? Number(value.playedAt) : 0,
+  };
+}
+
 function sanitizeMusicSettings(value) {
-  const raw = value && typeof value === 'object' ? Number(value.volume) : NaN;
-  const volume = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0.75;
-  return { volume };
+  const raw = value && typeof value === 'object' ? value : {};
+  const volumeNumber = Number(raw.volume);
+  const volume = Number.isFinite(volumeNumber) ? Math.max(0, Math.min(1, volumeNumber)) : 0.75;
+  const favorites = Array.isArray(raw.favorites)
+    ? raw.favorites.map(sanitizeMusicTrack).filter(Boolean).slice(0, 100)
+    : [];
+  const history = Array.isArray(raw.history)
+    ? raw.history.map(sanitizeMusicTrack).filter(Boolean).slice(0, 12)
+    : [];
+  return { volume, favorites, history };
+}
+
+function friendlyMusicError(error, fallback) {
+  const message = String(error?.message || '').trim();
+  return /[\u4e00-\u9fff]/.test(message) ? message : fallback;
+}
+
+function TrackCover({ track, className = '' }) {
+  const primary = typeof track.artwork === 'string' ? track.artwork : '';
+  const fallback = typeof track.artworkAlt === 'string' ? track.artworkAlt : '';
+  const candidates = [primary, fallback].filter(
+    (value, index, list) => value && list.indexOf(value) === index,
+  );
+  const [src, setSrc] = useState(candidates[0] || '');
+  const [dead, setDead] = useState(false);
+  const attemptRef = useRef(0);
+  const retryTimerRef = useRef(0);
+
+  useEffect(() => {
+    attemptRef.current = 0;
+    setDead(false);
+    setSrc(candidates[0] || '');
+    return () => {
+      if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+    };
+    // 仅在歌曲标识或候选封面变化时重置
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [track.id, primary, fallback]);
+
+  if (!src || dead) return null;
+
+  function handleError() {
+    const next = attemptRef.current + 1;
+    attemptRef.current = next;
+    if (next < candidates.length) {
+      setSrc(candidates[next]);
+      return;
+    }
+    if (next === candidates.length) {
+      const target = candidates[candidates.length - 1];
+      const sep = target.includes('?') ? '&' : '?';
+      if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = window.setTimeout(
+        () => setSrc(`${target}${sep}_r=${Date.now()}`),
+        200 + Math.min(Number(track.index) || 0, 24) * 110,
+      );
+      return;
+    }
+    setDead(true);
+  }
+
+  return (
+    <img
+      className={className || undefined}
+      src={src}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      onError={handleError}
+    />
+  );
+}
+
+function SongList({
+  tracks,
+  list,
+  currentId,
+  playing,
+  favorites,
+  onPlay,
+  onFavorite,
+  ranked = false,
+  showSource = false,
+}) {
+  return (
+    <ul className="music-list" aria-label="歌曲列表">
+      {tracks.map((track, index) => {
+        const active = track.id === currentId;
+        const favorite = favorites.some((item) => item.id === track.id);
+        const source = MUSIC_SOURCES[track.source] || MUSIC_SOURCES.kg;
+        const firstTag = getMusicTag(track.tags?.[0]);
+        const rank = ranked ? track.rank || index + 1 : 0;
+        return (
+          <li
+            key={track.id}
+            className={`music-song ${active ? 'is-active' : ''} ${ranked && rank <= 3 ? 'is-podium' : ''}`}
+            data-testid="music-song"
+            data-track-id={track.id}
+            data-source={track.source}
+          >
+            <button
+              type="button"
+              className="music-song__main"
+              onClick={() => onPlay(track, list)}
+              aria-label={`${active && playing ? '暂停' : '播放'} ${track.title}`}
+              aria-current={active ? 'true' : undefined}
+            >
+              {ranked ? (
+                <span className={`music-song__rank music-song__rank--${Math.min(rank, 4)}`} aria-label={`第 ${rank} 名`}>
+                  {rank}
+                </span>
+              ) : (
+                <span className="music-song__rank music-song__rank--dot" aria-hidden="true">
+                  {active && playing ? (
+                    <span className="mp-eq"><i /><i /><i /></span>
+                  ) : (
+                    <Play size={13} />
+                  )}
+                </span>
+              )}
+              <span
+                className="music-song__cover"
+                style={{ '--song-color': firstTag?.color || '#B79CFF' }}
+              >
+                <TrackCover track={track} />
+                <Music2 size={18} aria-hidden="true" />
+              </span>
+              <span className="music-song__text">
+                <strong>{track.title}</strong>
+                <em>
+                  {track.artist}
+                  {track.album ? ` · ${track.album}` : ''}
+                </em>
+                <span className="music-song__tags">
+                  {showSource ? (
+                    <i className="music-song__source" style={{ '--source-color': source.color }}>
+                      {source.label}
+                    </i>
+                  ) : null}
+                  {(track.tags || []).slice(0, 3).map((tagId) => {
+                    const tag = getMusicTag(tagId);
+                    return tag ? (
+                      <i
+                        key={tagId}
+                        className="music-tag music-tag--small"
+                        style={{ '--tag-color': tag.color }}
+                      >
+                        {tag.label}
+                      </i>
+                    ) : null;
+                  })}
+                  {track.reasonTag && getMusicTag(track.reasonTag) ? (
+                    <i className="music-reason">同标签 · {getMusicTag(track.reasonTag).label}</i>
+                  ) : null}
+                </span>
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`music-fav ${favorite ? 'is-active' : ''}`}
+              onClick={() => onFavorite(track)}
+              aria-label={favorite ? `取消收藏《${track.title}》` : `收藏《${track.title}》`}
+              aria-pressed={favorite}
+            >
+              <Heart size={17} fill={favorite ? 'currentColor' : 'none'} aria-hidden="true" />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 export default function MusicPlayer({ onBack }) {
-  const [volumeSettings, setVolumeSettings] = usePersistentState(
+  const [settings, setSettings] = usePersistentState(
     STORAGE_KEYS.music,
-    { volume: 0.75 },
+    { volume: 0.75, favorites: [], history: [] },
     sanitizeMusicSettings,
   );
-  const [tracks, setTracks] = useState(PLAYER_TRACKS);
-  const [currentId, setCurrentId] = useState(PLAYER_TRACKS[0].id);
-  const [playback, setPlayback] = useState({
-    status: 'idle',
-    source: '',
-    message: '',
-  });
+  const volume = settings.volume;
+  const favorites = settings.favorites;
+  const history = settings.history;
+
+  const [activeTab, setActiveTab] = useState('recommend');
+  const [tracksQueue, setTracksQueue] = useState([]);
+  const [currentTrack, setCurrentTrack] = useState(null);
+  const [playback, setPlayback] = useState({ status: 'idle', source: '', message: '' });
   const [progress, setProgress] = useState({ current: 0, duration: 0 });
+
+  const [recommend, setRecommend] = useState({
+    status: 'loading',
+    tracks: [],
+    tags: [],
+    basedOn: '',
+    error: '',
+  });
+  const [recNonce, setRecNonce] = useState(0);
+  const [top, setTop] = useState({ status: 'loading', tracks: [], sources: { kg: false, tidal: false }, error: '' });
+  const [topNonce, setTopNonce] = useState(0);
+
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState('');
-  const [searched, setSearched] = useState(false);
+  const [searchState, setSearchState] = useState({ status: 'idle', query: '', tracks: [], error: '' });
 
   const audioRef = useRef(null);
   const synthRef = useRef(null);
   const tokenRef = useRef(0);
   const nextTrackRef = useRef(null);
-  const lastVolumeRef = useRef(volumeSettings.volume > 0 ? volumeSettings.volume : 0.75);
+  const lastVolumeRef = useRef(volume > 0 ? volume : 0.75);
+  const historyRef = useRef(history);
+  const playUrlCacheRef = useRef(new Map());
+  const searchTokenRef = useRef(0);
+  historyRef.current = history;
 
-  const currentTrack = useMemo(
-    () => tracks.find((item) => item.id === currentId) || tracks[0],
-    [tracks, currentId],
+  const recSignature = useMemo(
+    () => history.slice(0, 3).map((track) => track.id).join('|'),
+    [history],
   );
-  const genre = getGenre(currentTrack?.genreId);
-  const volume = volumeSettings.volume;
+
+  const searchActive = searchState.status === 'ready' && searchState.tracks.length > 0;
+  const activeList = useMemo(() => {
+    if (activeTab === 'top') return top.tracks;
+    if (activeTab === 'favorites') return favorites;
+    if (searchActive) return searchState.tracks;
+    return recommend.tracks;
+  }, [activeTab, favorites, recommend.tracks, searchActive, searchState.tracks, top.tracks]);
+
+  const displayTrack =
+    currentTrack || activeList[0] || recommend.tracks[0] || top.tracks[0] || FALLBACK_TRACK;
+  const displayFavorite = isFavoriteTrack(favorites, displayTrack.id);
+  const genre = getGenre(displayTrack.genreId);
   const isPlaying = playback.status === 'playing';
+  const searching = searchState.status === 'searching';
   const statusLabel =
     playback.status === 'loading'
       ? '正在连接音乐…'
       : playback.status === 'playing'
         ? playback.source === 'online'
-          ? '在线试听'
+          ? '在线播放'
           : '本地旋律'
         : playback.status === 'paused'
           ? '已暂停'
@@ -113,6 +367,64 @@ export default function MusicPlayer({ onBack }) {
     [stopAudio, stopSynth],
   );
 
+  // 加载 TOP 热歌榜（酷狗 + Tidal 合并排行）
+  useEffect(() => {
+    let cancelled = false;
+    setTop((prev) => ({ ...prev, status: 'loading', error: '' }));
+    fetchHotChart()
+      .then((result) => {
+        if (cancelled) return;
+        setTop({ status: 'ready', tracks: result.tracks, sources: result.sources, error: '' });
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setTop({
+          status: 'error',
+          tracks: [],
+          sources: { kg: false, tidal: false },
+          error: friendlyMusicError(error, '热门榜单暂时没有连上，稍后再试试～'),
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [topNonce]);
+
+  // 根据近期听过的歌曲标签推送相似音乐
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      setRecommend((prev) => ({
+        ...prev,
+        status: prev.tracks.length ? 'refreshing' : 'loading',
+        error: '',
+      }));
+      fetchRecommendations({ history: historyRef.current, refresh: recNonce })
+        .then((result) => {
+          if (cancelled) return;
+          setRecommend({
+            status: 'ready',
+            tracks: result.tracks,
+            tags: result.tags,
+            basedOn: result.basedOn,
+            error: '',
+          });
+        })
+        .catch((error) => {
+          if (cancelled) return;
+          setRecommend((prev) => ({
+            ...prev,
+            status: 'error',
+            error: friendlyMusicError(error, '推荐暂时走丢了，稍后再试试～'),
+          }));
+        });
+    }, 80);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [recSignature, recNonce]);
+
   // 播放中定时刷新进度条；本地旋律播放到结尾自动切下一首
   useEffect(() => {
     if (playback.status !== 'playing') return undefined;
@@ -135,11 +447,32 @@ export default function MusicPlayer({ onBack }) {
     return () => clearInterval(timer);
   }, [playback.status, playback.source]);
 
+  function toggleFavorite(track) {
+    if (!track) return;
+    setSettings((prev) => ({
+      ...prev,
+      favorites: toggleFavoriteTrack(prev.favorites || [], track),
+    }));
+  }
+
+  function recordPlayed(track) {
+    if (!track) return;
+    const entry = {
+      ...track,
+      tags: Array.isArray(track.tags) && track.tags.length ? track.tags : deriveMusicTags(track),
+      playedAt: Date.now(),
+    };
+    setSettings((prev) => ({
+      ...prev,
+      history: mergeRecentlyPlayed(prev.history || [], entry),
+    }));
+  }
+
   function applyVolume(value) {
     const level = Math.max(0, Math.min(1, Number(value)));
     const safe = Number.isFinite(level) ? level : 0;
     if (safe > 0) lastVolumeRef.current = safe;
-    setVolumeSettings({ volume: safe });
+    setSettings((prev) => ({ ...prev, volume: safe }));
     if (audioRef.current) {
       try {
         audioRef.current.volume = safe;
@@ -152,7 +485,6 @@ export default function MusicPlayer({ onBack }) {
 
   function toggleMute() {
     if (volume > 0) {
-      lastVolumeRef.current = volume;
       applyVolume(0);
     } else {
       applyVolume(lastVolumeRef.current || 0.75);
@@ -160,10 +492,10 @@ export default function MusicPlayer({ onBack }) {
   }
 
   function startLocalMelody(track, token) {
-    const synth = createSynthPlayer(track.genreId, { volume });
+    const synth = createSynthPlayer(track.genreId || classifyMusic(track.title).id, { volume });
     if (tokenRef.current !== token) {
       synth?.stop?.();
-      return;
+      return false;
     }
     if (!synth) {
       setPlayback({
@@ -171,20 +503,21 @@ export default function MusicPlayer({ onBack }) {
         source: '',
         message: '当前设备不支持音频播放，请换一个浏览器试试～',
       });
-      return;
+      return false;
     }
     synthRef.current = synth;
     setProgress({ current: 0, duration: synth.getDuration() });
     setPlayback({
       status: 'playing',
       source: 'local',
-      message: '在线试听暂时不可用，已切换为本地旋律',
+      message: '在线音乐暂时不可用，已切换为本地旋律',
     });
+    return true;
   }
 
-  function playOnline(previewUrl, token) {
+  function playOnline(playUrl, token) {
     return new Promise((resolve) => {
-      const audio = new Audio(previewUrl);
+      const audio = new Audio(playUrl);
       audio.preload = 'auto';
       audio.volume = volume;
       audioRef.current = audio;
@@ -236,39 +569,45 @@ export default function MusicPlayer({ onBack }) {
     });
   }
 
-  async function playTrack(rawTrack) {
+  async function playTrack(rawTrack, list = null) {
     const track = rawTrack;
     if (!track) return;
     const token = ++tokenRef.current;
     stopAudio();
     stopSynth();
-    setCurrentId(track.id);
-    setTracks((prev) =>
-      prev.some((item) => item.id === track.id) ? prev : [...prev, track],
-    );
+    const baseQueue =
+      Array.isArray(list) && list.length ? list : tracksQueue.length ? tracksQueue : [track];
+    const nextQueue = baseQueue.some((item) => item.id === track.id)
+      ? baseQueue
+      : [track, ...baseQueue];
+    setTracksQueue(nextQueue);
+    setCurrentTrack(track);
     setProgress({ current: 0, duration: 0 });
     setPlayback({ status: 'loading', source: '', message: '正在连接音乐…' });
 
-    let previewUrl = track.previewUrl || '';
-    if (!previewUrl && !track.localOnly) {
+    let playUrl = '';
+    const cached = playUrlCacheRef.current.get(track.id);
+    if (cached && Date.now() - cached.at < 5 * 60 * 1000) playUrl = cached.url;
+    if (!playUrl) {
       try {
-        const results = await searchMusicTracks(
-          track.query || `${track.title} ${track.artist || ''}`,
-          1,
-        );
+        const resolved = await resolveTrackPlayUrl(track);
         if (tokenRef.current !== token) return;
-        previewUrl = results[0]?.previewUrl || '';
+        if (resolved?.url) {
+          playUrl = resolved.url;
+          playUrlCacheRef.current.set(track.id, { url: playUrl, at: Date.now() });
+        }
       } catch {
         if (tokenRef.current !== token) return;
       }
     }
     if (tokenRef.current !== token) return;
 
-    if (previewUrl) {
-      const result = await playOnline(previewUrl, token);
+    if (playUrl) {
+      const result = await playOnline(playUrl, token);
       if (tokenRef.current !== token) return;
       if (result.ok) {
         setPlayback({ status: 'playing', source: 'online', message: '' });
+        recordPlayed(track);
         return;
       }
       if (result.reason === 'blocked') {
@@ -283,24 +622,34 @@ export default function MusicPlayer({ onBack }) {
       if (tokenRef.current !== token) return;
     }
 
-    startLocalMelody(track, token);
+    const localStarted = startLocalMelody(track, token);
+    if (localStarted && tokenRef.current === token) recordPlayed(track);
   }
 
   function playNext() {
-    if (!tracks.length) return;
-    const index = tracks.findIndex((item) => item.id === currentId);
-    const next = tracks[(index + 1 + tracks.length) % tracks.length];
-    playTrack(next);
+    const list = tracksQueue.length ? tracksQueue : activeList;
+    if (!list.length) return;
+    const index = list.findIndex((item) => item.id === (currentTrack?.id || displayTrack.id));
+    const next = list[(index + 1 + list.length) % list.length];
+    playTrack(next, list);
   }
 
   function playPrev() {
-    if (!tracks.length) return;
-    const index = tracks.findIndex((item) => item.id === currentId);
-    const prev = tracks[(index - 1 + tracks.length) % tracks.length];
-    playTrack(prev);
+    const list = tracksQueue.length ? tracksQueue : activeList;
+    if (!list.length) return;
+    const index = list.findIndex((item) => item.id === (currentTrack?.id || displayTrack.id));
+    const prev = list[(index - 1 + list.length) % list.length];
+    playTrack(prev, list);
   }
 
   nextTrackRef.current = playNext;
+
+  function startPlayback() {
+    const list = activeList.length ? activeList : tracksQueue.length ? tracksQueue : [displayTrack];
+    const first =
+      currentTrack || list[0] || recommend.tracks[0] || top.tracks[0] || FALLBACK_TRACK;
+    playTrack(first, list);
+  }
 
   function togglePlay() {
     if (playback.status === 'loading') return;
@@ -341,7 +690,15 @@ export default function MusicPlayer({ onBack }) {
       }
       return;
     }
-    if (currentTrack) playTrack(currentTrack);
+    startPlayback();
+  }
+
+  function handleRowPlay(track, list) {
+    if (currentTrack?.id === track.id) {
+      togglePlay();
+      return;
+    }
+    playTrack(track, list);
   }
 
   function handleSeek(event) {
@@ -358,37 +715,46 @@ export default function MusicPlayer({ onBack }) {
   }
 
   async function runSearch(rawQuery) {
-    const query = String(rawQuery ?? '').trim().slice(0, 60);
+    const query = String(rawQuery ?? '').trim().slice(0, 40);
     if (!query) return;
+    const token = ++searchTokenRef.current;
     setSearchQuery(query);
-    setSearching(true);
-    setSearchError('');
-    setSearched(true);
+    setActiveTab('recommend');
+    setSearchState({ status: 'searching', query, tracks: [], error: '' });
     try {
-      const results = await searchMusicTracks(query, 8);
-      setSearchResults(results);
-      if (!results.length) {
-        setSearchError('没有找到带试听的歌曲，换一个关键词试试～');
+      const results = await fetchMusicList('kg', query);
+      if (token !== searchTokenRef.current) return;
+      if (results.length) {
+        setSearchState({ status: 'ready', query, tracks: results, error: '' });
+        return;
       }
+      const tidalResults = await fetchMusicList('tidal', query);
+      if (token !== searchTokenRef.current) return;
+      setSearchState({
+        status: 'ready',
+        query,
+        tracks: tidalResults,
+        error: tidalResults.length ? '' : '没有找到相关歌曲，换个关键词试试～',
+      });
     } catch {
-      const fallbackGenre = classifyMusic(query);
-      setSearchResults([
-        {
-          id: `local-${query}`,
-          title: query,
-          artist: '本地旋律',
-          previewUrl: '',
-          artwork: '',
-          genreName: fallbackGenre.label,
-          genreId: fallbackGenre.id,
+      try {
+        const tidalResults = await fetchMusicList('tidal', query);
+        if (token !== searchTokenRef.current) return;
+        setSearchState({
+          status: 'ready',
           query,
-          localOnly: true,
-          source: 'local',
-        },
-      ]);
-      setSearchError('网络搜索暂时不可用，已为你准备本地旋律版，点击即可播放～');
-    } finally {
-      setSearching(false);
+          tracks: tidalResults,
+          error: tidalResults.length ? '' : '搜索暂时没有回应，稍后再试试～',
+        });
+      } catch {
+        if (token !== searchTokenRef.current) return;
+        setSearchState({
+          status: 'error',
+          query,
+          tracks: [],
+          error: '搜索暂时没有回应，稍后再试试～',
+        });
+      }
     }
   }
 
@@ -397,12 +763,24 @@ export default function MusicPlayer({ onBack }) {
     runSearch(searchQuery);
   }
 
+  function clearSearch() {
+    searchTokenRef.current += 1;
+    setSearchQuery('');
+    setSearchState({ status: 'idle', query: '', tracks: [], error: '' });
+  }
+
   const progressMax = progress.duration > 0 ? progress.duration : 1;
   const progressValue = Math.min(progress.current, progressMax);
+  const recommendLoading = recommend.status === 'loading' || recommend.status === 'refreshing';
+  const topLoading = top.status === 'loading';
+  const displayTags = displayTrack.tags || [];
+  const topSources = Object.values(MUSIC_SOURCES)
+    .filter((source) => top.sources[source.id])
+    .map((source) => source.label);
 
   return (
-    <div className="music-shell">
-      <header className="game-topbar">
+    <div className="music-shell music-shell--anime">
+      <header className="game-topbar music-topbar">
         <button type="button" className="game-back" onClick={onBack} aria-label="返回入口">
           <ArrowLeft size={18} />
           <span>返回</span>
@@ -410,59 +788,97 @@ export default function MusicPlayer({ onBack }) {
         <div className="game-brand">
           <ZwlLogo className="game-brand__logo" decorative />
         </div>
-        <span className="music-chip" title="ZWL 音乐播放器">
+        <span className="music-chip" title="ZWL 次元音乐盒">
           <Music2 size={14} aria-hidden="true" />
           <span>音乐</span>
         </span>
       </header>
 
       <main className="music-main">
-        <section className="music-intro" aria-label="音乐播放器说明">
-          <p className="record-kicker">ZWL MUSIC PLAYER</p>
-          <h1>音乐播放器</h1>
-          <p>搜索你想听的歌，在线试听 30 秒片段；没有网络时自动切换成本地旋律。</p>
+        <section className="music-hero" aria-label="次元音乐盒">
+          <div className="music-hero__text">
+            <p className="record-kicker">ZWL · ANIME MUSIC</p>
+            <h1>次元音乐盒</h1>
+            <p className="music-hero__desc">樱粉色的心动旋律，把今天的好心情装进口袋～</p>
+            <ul className="music-hero__pills" aria-label="音乐特色">
+              <li><Sparkles size={12} aria-hidden="true" /> 标签推荐</li>
+              <li><Trophy size={12} aria-hidden="true" /> TOP 热歌榜</li>
+              <li><Heart size={12} aria-hidden="true" /> 心动收藏</li>
+            </ul>
+          </div>
+          <AnimeGirl className="music-hero__art" />
+          <span className="music-petal music-petal--1" aria-hidden="true" />
+          <span className="music-petal music-petal--2" aria-hidden="true" />
+          <span className="music-petal music-petal--3" aria-hidden="true" />
+          <span className="music-petal music-petal--4" aria-hidden="true" />
         </section>
 
         <section
-          className={`mp-card ${isPlaying ? 'is-playing' : ''}`}
+          className={`mp-card music-player ${isPlaying ? 'is-playing' : ''}`}
           aria-label="正在播放"
           data-status={playback.status}
           data-source={playback.source || 'none'}
           data-testid="music-card"
         >
           <div className="mp-cover" style={{ '--genre-color': genre.color }}>
-            {currentTrack?.artwork ? (
-              <img
-                className="mp-cover__art"
-                src={currentTrack.artwork}
-                alt=""
-                onError={(event) => {
-                  event.currentTarget.style.display = 'none';
-                }}
-              />
-            ) : null}
+            {displayTrack.artwork ? (
+              <TrackCover track={displayTrack} className="mp-cover__art" />
+            ) : (
+              <span className="mp-cover__placeholder" aria-hidden="true">
+                <Music2 size={58} />
+              </span>
+            )}
             <span className="mp-cover__glow" aria-hidden="true" />
-            <span className={`mp-cover__disc ${isPlaying ? 'is-spinning' : ''}`}>
-              <Disc3 size={44} aria-hidden="true" />
+            <span className={`mp-cover__disc ${isPlaying ? 'is-spinning' : ''}`} aria-hidden="true">
+              <Disc3 size={42} />
             </span>
-            <span className="mp-cover__genre">{genre.label}</span>
+            <span className="mp-cover__genre">
+              {getMusicTag(displayTags[0])?.label || genre.label}
+            </span>
           </div>
 
           <div className="mp-now">
             <div className="mp-now__top">
               <div className="mp-now__text">
-                <p className="mp-kicker">NOW PLAYING</p>
-                <h2 className="mp-title" data-testid="music-title">
-                  《{currentTrack?.title || '未选择歌曲'}》
-                </h2>
+                <p className="mp-kicker">NOW PLAYING · 正在播放</p>
+                <h2 className="mp-title" data-testid="music-title">《{displayTrack.title}》</h2>
                 <p className="mp-artist">
-                  {currentTrack?.artist || '未知歌手'} · {genre.label}
+                  {displayTrack.artist} · {MUSIC_SOURCES[displayTrack.source]?.label || '次元曲库'}
                 </p>
+                <div className="mp-meta" aria-label="歌曲标签">
+                  {displayTags.map((tagId) => {
+                    const tag = getMusicTag(tagId);
+                    return tag ? (
+                      <span
+                        key={tagId}
+                        className="music-tag"
+                        style={{ '--tag-color': tag.color }}
+                      >
+                        {tag.emoji} {tag.label}
+                      </span>
+                    ) : null;
+                  })}
+                </div>
               </div>
-              <span className={`mp-source ${isPlaying ? 'is-playing' : ''}`}>
-                {isPlaying ? <span className="mp-eq" aria-hidden="true"><i /><i /><i /><i /></span> : null}
-                {statusLabel}
-              </span>
+              <div className="mp-now__side">
+                <span className={`mp-source ${isPlaying ? 'is-playing' : ''}`}>
+                  {isPlaying ? (
+                    <span className="mp-eq" aria-hidden="true"><i /><i /><i /><i /></span>
+                  ) : null}
+                  {statusLabel}
+                </span>
+                <button
+                  type="button"
+                  className={`mp-fav ${displayFavorite ? 'is-active' : ''}`}
+                  onClick={() => toggleFavorite(displayTrack)}
+                  aria-label={
+                    displayFavorite ? `取消收藏《${displayTrack.title}》` : `收藏《${displayTrack.title}》`
+                  }
+                  aria-pressed={displayFavorite}
+                >
+                  <Heart size={18} fill={displayFavorite ? 'currentColor' : 'none'} aria-hidden="true" />
+                </button>
+              </div>
             </div>
 
             {playback.message ? <p className="mp-message">{playback.message}</p> : null}
@@ -495,11 +911,7 @@ export default function MusicPlayer({ onBack }) {
                 className="mp-play"
                 onClick={togglePlay}
                 aria-label={
-                  playback.status === 'loading'
-                    ? '加载中'
-                    : isPlaying
-                      ? '暂停'
-                      : '播放'
+                  playback.status === 'loading' ? '加载中' : isPlaying ? '暂停' : '播放'
                 }
                 data-testid="music-play"
               >
@@ -521,7 +933,11 @@ export default function MusicPlayer({ onBack }) {
                   onClick={toggleMute}
                   aria-label={volume > 0 ? '静音' : '取消静音'}
                 >
-                  {volume > 0 ? <Volume2 size={17} aria-hidden="true" /> : <VolumeX size={17} aria-hidden="true" />}
+                  {volume > 0 ? (
+                    <Volume2 size={17} aria-hidden="true" />
+                  ) : (
+                    <VolumeX size={17} aria-hidden="true" />
+                  )}
                 </button>
                 <input
                   id="music-volume"
@@ -538,46 +954,71 @@ export default function MusicPlayer({ onBack }) {
           </div>
         </section>
 
-        <div className="mp-grid">
-          <section className="mp-panel mp-search" aria-label="搜索歌曲">
-            <div className="mp-panel__head">
-              <h2>
-                <Search size={15} aria-hidden="true" /> 搜索歌曲
-              </h2>
-              <span>iTunes 试听</span>
-            </div>
-            <form className="mp-search__form" onSubmit={handleSearchSubmit}>
+        <div className="music-stage">
+          <div className="music-tabs" role="tablist" aria-label="音乐分区">
+            {TAB_DEFS.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              const count =
+                tab.id === 'favorites'
+                  ? favorites.length
+                  : tab.id === 'top'
+                    ? top.tracks.length
+                    : 0;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  id={`music-tab-${tab.id}`}
+                  aria-selected={active}
+                  aria-controls={`music-panel-${tab.id}`}
+                  className={`music-tab ${active ? 'is-active' : ''}`}
+                  data-tab={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                >
+                  <Icon size={15} aria-hidden="true" />
+                  <span>{tab.label}</span>
+                  {count ? <em className="music-tab__count">{count}</em> : null}
+                </button>
+              );
+            })}
+          </div>
+
+          <section className="music-search" aria-label="搜索歌曲">
+            <form className="music-search__form" onSubmit={handleSearchSubmit}>
               <label className="sr-only" htmlFor="music-search-input">
                 搜索歌曲或歌手
               </label>
+              <Search size={16} className="music-search__icon" aria-hidden="true" />
               <input
                 id="music-search-input"
                 type="text"
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="输入歌名或歌手，比如：晴天 周杰伦"
-                maxLength={60}
+                placeholder="搜歌名、歌手或标签"
+                maxLength={40}
                 autoComplete="off"
               />
               <button
                 type="submit"
-                className="mp-search__btn"
+                className="music-search__btn"
                 disabled={searching || !searchQuery.trim()}
               >
                 {searching ? (
-                  <LoaderCircle size={16} className="spin" aria-hidden="true" />
+                  <LoaderCircle size={15} className="spin" aria-hidden="true" />
                 ) : (
-                  <Search size={16} aria-hidden="true" />
+                  <Search size={15} aria-hidden="true" />
                 )}
                 搜索
               </button>
             </form>
-            <div className="mp-quick" aria-label="快捷搜索">
+            <div className="music-quick" aria-label="快捷搜索">
               {QUICK_SEARCHES.map((item) => (
                 <button
                   key={item}
                   type="button"
-                  className="mp-quick__chip"
+                  className="music-quick__chip"
                   onClick={() => runSearch(item)}
                   disabled={searching}
                 >
@@ -585,97 +1026,230 @@ export default function MusicPlayer({ onBack }) {
                 </button>
               ))}
             </div>
-            {searchError ? (
-              <p className="mp-search__note" role="status">
-                {searchError}
-              </p>
-            ) : null}
-            {searched && searchResults.length > 0 ? (
-              <ul className="mp-results" aria-label="搜索结果">
-                {searchResults.map((item) => {
-                  const active = item.id === currentId;
-                  return (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        className={`mp-result ${active ? 'is-active' : ''}`}
-                        onClick={() => playTrack(item)}
-                        aria-label={`播放搜索结果 ${item.title}`}
-                      >
-                        <span className="mp-result__icon" aria-hidden="true">
-                          {active && isPlaying ? (
-                            <span className="mp-eq"><i /><i /><i /></span>
-                          ) : (
-                            <Play size={14} />
-                          )}
-                        </span>
-                        <span className="mp-result__text">
-                          <strong>{item.title}</strong>
-                          <em>
-                            {item.artist}
-                            {item.genreName ? ` · ${item.genreName}` : ''}
-                          </em>
-                        </span>
-                        <span className="mp-result__action">{active ? '播放中' : '播放'}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
-            {searched && !searching && searchResults.length === 0 && !searchError ? (
-              <p className="mp-empty">没有找到歌曲，换个关键词试试～</p>
-            ) : null}
-            {!searched ? (
-              <p className="mp-empty">
-                不知道听什么？点上面的快捷标签，或者从播放列表里挑一首。
-              </p>
-            ) : null}
           </section>
 
-          <section className="mp-panel mp-playlist" aria-label="播放列表">
-            <div className="mp-panel__head">
-              <h2>
-                <ListMusic size={15} aria-hidden="true" /> 播放列表
-              </h2>
-              <span>{tracks.length} 首</span>
-            </div>
-            <ul>
-              {tracks.map((track, index) => {
-                const trackGenre = getGenre(track.genreId);
-                const active = track.id === currentId;
-                return (
-                  <li key={track.id}>
-                    <button
-                      type="button"
-                      className={`mp-track ${active ? 'is-active' : ''}`}
-                      onClick={() => (active ? togglePlay() : playTrack(track))}
-                      aria-label={`${active && isPlaying ? '暂停' : '播放'} ${track.title}`}
-                      aria-current={active ? 'true' : undefined}
-                    >
-                      <span className="mp-track__num" aria-hidden="true">
-                        {active && isPlaying ? (
-                          <span className="mp-eq"><i /><i /><i /></span>
-                        ) : (
-                          String(index + 1).padStart(2, '0')
-                        )}
-                      </span>
-                      <span className="mp-track__text">
-                        <strong>{track.title}</strong>
-                        <em>{track.artist}</em>
-                      </span>
-                      <span
-                        className="mp-track__tag"
-                        style={{ '--genre-color': trackGenre.color }}
-                      >
-                        {trackGenre.label}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
+          {activeTab === 'recommend' && searching ? (
+            <p className="music-panel__state" role="status">
+              <LoaderCircle size={15} className="spin" aria-hidden="true" /> 正在搜索「{searchState.query}」…
+            </p>
+          ) : null}
+
+          {activeTab === 'recommend' && searchActive ? (
+            <section className="music-panel music-search-result" aria-label="搜索结果">
+              <div className="music-panel__head">
+                <div>
+                  <h3><Search size={16} aria-hidden="true" /> 搜索「{searchState.query}」</h3>
+                  <p className="music-panel__sub">找到 {searchState.tracks.length} 首歌曲</p>
+                </div>
+                <button type="button" className="music-link-btn" onClick={clearSearch}>
+                  清除搜索
+                </button>
+              </div>
+              <SongList
+                tracks={searchState.tracks}
+                list={searchState.tracks}
+                currentId={currentTrack?.id || ''}
+                playing={isPlaying}
+                favorites={favorites}
+                onPlay={handleRowPlay}
+                onFavorite={toggleFavorite}
+                showSource
+              />
+            </section>
+          ) : null}
+
+          {activeTab === 'recommend' &&
+          !searching &&
+          !searchActive &&
+          searchState.status !== 'idle' &&
+          searchState.error ? (
+            <section className="music-panel music-search-result" aria-label="搜索结果">
+              <div className="music-panel__head">
+                <div>
+                  <h3><Search size={16} aria-hidden="true" /> 搜索「{searchState.query}」</h3>
+                  <p className="music-panel__sub">{searchState.error}</p>
+                </div>
+                <button type="button" className="music-link-btn" onClick={clearSearch}>
+                  返回推荐
+                </button>
+              </div>
+            </section>
+          ) : null}
+
+          {activeTab === 'recommend' &&
+          !searching &&
+          !searchActive &&
+          !searchState.error ? (
+            <section
+              id="music-panel-recommend"
+              role="tabpanel"
+              aria-labelledby="music-tab-recommend"
+              className="music-panel"
+              data-testid="music-panel-recommend"
+            >
+              <div className="music-panel__head">
+                <div>
+                  <h3><Sparkles size={16} aria-hidden="true" /> 猜你喜欢</h3>
+                  <p className="music-panel__sub">
+                    {recommend.basedOn ? `根据最近在听《${recommend.basedOn}》` : '根据近期聆听标签'}
+                    {recommend.tags.length
+                      ? ` · ${recommend.tags
+                          .map((id) => `#${getMusicTag(id)?.label || id}`)
+                          .join(' ')}`
+                      : ''}
+                  </p>
+                  <p className="music-panel__hint">
+                    {history.length
+                      ? `最近听过：${history
+                          .slice(0, 3)
+                          .map((track) => track.title)
+                          .join('、')}，为你推送同样标签的相似旋律`
+                      : '播放几首歌后，这里会自动按你听过的歌曲标签推送相似音乐'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="music-refresh"
+                  onClick={() => setRecNonce((value) => value + 1)}
+                  disabled={recommendLoading}
+                  aria-label="换一批推荐"
+                >
+                  <RefreshCw size={14} className={recommendLoading ? 'spin' : ''} aria-hidden="true" />
+                  换一批
+                </button>
+              </div>
+
+              {recommend.status === 'loading' && !recommend.tracks.length ? (
+                <div className="music-skeleton" aria-label="正在加载推荐">
+                  <span /><span /><span /><span />
+                </div>
+              ) : null}
+
+              {recommend.status === 'error' && !recommend.tracks.length ? (
+                <div className="music-panel__empty">
+                  <p>{recommend.error || '推荐暂时走丢了，稍后再试试～'}</p>
+                  <button
+                    type="button"
+                    className="music-link-btn"
+                    onClick={() => setRecNonce((value) => value + 1)}
+                  >
+                    重新加载
+                  </button>
+                </div>
+              ) : null}
+
+              {recommend.tracks.length ? (
+                <SongList
+                  tracks={recommend.tracks}
+                  list={recommend.tracks}
+                  currentId={currentTrack?.id || ''}
+                  playing={isPlaying}
+                  favorites={favorites}
+                  onPlay={handleRowPlay}
+                  onFavorite={toggleFavorite}
+                  showSource
+                />
+              ) : recommend.status === 'ready' ? (
+                <p className="music-panel__empty">暂时没有新的推荐，去 TOP 榜单看看吧～</p>
+              ) : null}
+            </section>
+          ) : null}
+
+          {activeTab === 'top' ? (
+            <section
+              id="music-panel-top"
+              role="tabpanel"
+              aria-labelledby="music-tab-top"
+              className="music-panel"
+              data-testid="music-panel-top"
+            >
+              <div className="music-panel__head">
+                <div>
+                  <h3><Trophy size={16} aria-hidden="true" /> TOP 热歌榜</h3>
+                  <p className="music-panel__sub">
+                    {topSources.length ? `聚合 ${topSources.join(' × ')} 热门音乐排行` : '根据接口热门音乐排行'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="music-refresh"
+                  onClick={() => setTopNonce((value) => value + 1)}
+                  disabled={topLoading}
+                  aria-label="刷新排行榜"
+                >
+                  <RefreshCw size={14} className={topLoading ? 'spin' : ''} aria-hidden="true" />
+                  刷新
+                </button>
+              </div>
+              {topLoading && !top.tracks.length ? (
+                <div className="music-skeleton" aria-label="正在加载排行榜">
+                  <span /><span /><span /><span />
+                </div>
+              ) : null}
+              {top.status === 'error' && !top.tracks.length ? (
+                <div className="music-panel__empty">
+                  <p>{top.error || '热门榜单暂时没有连上，稍后再试试～'}</p>
+                  <button
+                    type="button"
+                    className="music-link-btn"
+                    onClick={() => setTopNonce((value) => value + 1)}
+                  >
+                    重新加载
+                  </button>
+                </div>
+              ) : null}
+              {top.tracks.length ? (
+                <SongList
+                  tracks={top.tracks}
+                  list={top.tracks}
+                  currentId={currentTrack?.id || ''}
+                  playing={isPlaying}
+                  favorites={favorites}
+                  onPlay={handleRowPlay}
+                  onFavorite={toggleFavorite}
+                  ranked
+                  showSource
+                />
+              ) : null}
+            </section>
+          ) : null}
+
+          {activeTab === 'favorites' ? (
+            <section
+              id="music-panel-favorites"
+              role="tabpanel"
+              aria-labelledby="music-tab-favorites"
+              className="music-panel"
+              data-testid="music-panel-favorites"
+            >
+              <div className="music-panel__head">
+                <div>
+                  <h3><Heart size={16} aria-hidden="true" /> 我的收藏</h3>
+                  <p className="music-panel__sub">喜欢的歌都装在这里，共 {favorites.length} 首</p>
+                </div>
+              </div>
+              {favorites.length ? (
+                <SongList
+                  tracks={favorites}
+                  list={favorites}
+                  currentId={currentTrack?.id || ''}
+                  playing={isPlaying}
+                  favorites={favorites}
+                  onPlay={handleRowPlay}
+                  onFavorite={toggleFavorite}
+                  showSource
+                />
+              ) : (
+                <div className="music-panel__empty music-fav-empty">
+                  <span className="music-fav-empty__icon" aria-hidden="true">
+                    <Heart size={26} />
+                  </span>
+                  <p>还没有收藏的歌曲</p>
+                  <span>点歌曲右边的小爱心，把喜欢的歌装进口袋～</span>
+                </div>
+              )}
+            </section>
+          ) : null}
         </div>
       </main>
     </div>
