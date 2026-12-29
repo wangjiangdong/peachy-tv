@@ -125,7 +125,7 @@ describe('默认片源接口快照', () => {
     // 电视剧的地区标签只能落到国产剧 / 韩剧 / 日剧 / 美剧 / 英剧 / 其他
     FEED.catalog.forEach((show) => {
       const regionTags = show.tags.filter((tag) => REGION_CATEGORIES.includes(tag) || isRegionLabel(tag));
-      expect(regionTags.length, `${show.title} 缺少地区标签`).toBeGreaterThanOrEqual(1);
+      expect(regionTags.length, `${show.title} 缺少地区标签`).toBe(1);
       expect(regionTags.every((tag) => REGION_CATEGORIES.includes(tag))).toBe(true);
       expect(REGION_CATEGORIES).toContain(show.regionLabel);
       expect(show.tags[0]).toBe(show.regionLabel);

@@ -333,6 +333,41 @@ describe('妖狐影视接口（/api/v5/yingshi）解析', () => {
     );
     expect(krShow.region).toBe('kr');
     expect(krShow.regionLabel).toBe('韩剧');
+
+    const ukShow = parseYaohudYingshiDetail(
+      {
+        id: 7,
+        name: '雾都测试',
+        type: '英国剧',
+        class: '欧美剧',
+        area: '英国',
+        episodes: [{ title: '第1集', url: 'https://cdn.test/uk.m3u8' }],
+      },
+      { id: 'yhys', name: '妖狐影视' },
+    );
+    expect(ukShow.regionLabel).toBe('英剧');
+    expect(ukShow.tags.filter((tag) => ['国产剧', '韩剧', '日剧', '美剧', '英剧', '其他'].includes(tag))).toEqual([
+      '英剧',
+    ]);
+    expect(ukShow.tags).not.toContain('其他');
+
+    const thaiShow = parseYaohudYingshiDetail(
+      {
+        id: 8,
+        name: '曼谷测试',
+        type: '泰国剧',
+        class: '爱情',
+        area: '泰国',
+        episodes: [{ title: '第1集', url: 'https://cdn.test/th.m3u8' }],
+      },
+      { id: 'yhys', name: '妖狐影视' },
+    );
+    expect(thaiShow.regionLabel).toBe('其他');
+    expect(thaiShow.tags[0]).toBe('其他');
+    expect(thaiShow.tags.filter((tag) => ['国产剧', '韩剧', '日剧', '美剧', '英剧', '其他'].includes(tag))).toEqual([
+      '其他',
+    ]);
+
     // 没有可播放的选集时不生成条目
     expect(parseYaohudYingshiDetail({ name: '空剧', episodes: [] }, {})).toBeNull();
     expect(parseYaohudYingshiDetail(null, {})).toBeNull();

@@ -16,7 +16,7 @@ const REGION_SYNONYMS = [
   [/韩国|韩剧|korea/i, ['韩剧']],
   [/中国(?!台湾|香港|澳门)|国产|大陆|内地|华语|china/i, ['国产剧']],
   [/日本|日剧|japan/i, ['日剧']],
-  [/美国|美剧|usa|america/i, ['美剧']],
+  [/美国|(?<!欧)美剧|usa|america/i, ['美剧']],
   [/英国|英剧|uk|britain/i, ['英剧']],
   [/泰国|泰剧|thai/i, ['其他']],
   [/印度|印度剧|india/i, ['其他']],
@@ -174,9 +174,10 @@ function createExternalShow({
   const region = inferRegion(`${regionHint ?? ''} ${tagsText ?? ''} ${cleanTitle}`);
   const tags = inferTags(`${regionHint ?? ''} ${tagsText ?? ''}`, region);
   const regionLabel = pickRegionLabel(tags, region);
-  const displayTags = Array.from(new Set([regionLabel, ...tags])).filter(
-    (tag) => tag && ALL_CATEGORY_LABELS.includes(tag),
-  );
+  // 每部剧只保留一个地区标签（其余地区统一归并为 美剧 / 英剧 / 其他）
+  const displayTags = Array.from(
+    new Set([regionLabel, ...tags.filter((tag) => !REGION_CATEGORIES.includes(tag))]),
+  ).filter((tag) => tag && ALL_CATEGORY_LABELS.includes(tag));
   const genreMoods = displayTags.filter((tag) => !REGION_CATEGORIES.includes(tag)).slice(0, 3);
   const epCount = Math.max(1, episodes.length);
   return {
