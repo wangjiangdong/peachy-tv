@@ -312,6 +312,17 @@ test.describe('ZWL 默认片源（多源电视剧聚合）', () => {
     await expect(page.locator('.player-topbar__title')).toContainText(title);
     await expect(page.locator('.player-topbar__title')).toContainText(SOURCE_PATTERN);
     await expect(page.locator('video')).toHaveCount(1);
+
+    // 播放页展示相关题材的视频，点击即可切换到相关剧集
+    const related = page.locator('.player-related');
+    await expect(related).toBeVisible();
+    await expect(related.locator('h3')).toHaveText('相关题材的视频');
+    const relatedCards = related.locator('.related-card');
+    await expect(relatedCards.first()).toBeVisible();
+    expect(await relatedCards.count()).toBeGreaterThan(0);
+    const relatedTitle = (await relatedCards.first().locator('.show-card__title').innerText()).trim();
+    await relatedCards.first().click();
+    await expect(page.locator('.player-topbar__title h1')).toHaveText(relatedTitle);
   });
 
   test('默认片源的首页换一批与刷新都会展示不同电视剧', async ({ page }) => {
@@ -342,5 +353,98 @@ test.describe('ZWL 默认片源（多源电视剧聚合）', () => {
     await expect(builtinRow).toContainText(LIVE_FEED.source);
     await expect(builtinRow).toContainText(`${LIVE_FEED.sources.length} 个接口`);
     await expect(builtinRow).toContainText(`${LIVE_FEED.catalog.length} 部电视剧`);
+  });
+});
+
+test.describe('ZWL 播放失败自动切换备用片源', () => {
+  test('主线路失败时不显示错误，自动切换到备用线路播放成功', async ({ page }) => {
+    const videoBuffer = fs.readFileSync(
+      path.resolve(process.cwd(), 'public', 'videos', 'flower.mp4'),
+    );
+    const makeShow = (id, title, source, sourceName, episodes, alternates) => ({
+      id,
+      title,
+      subtitle: '',
+      region: 'kr',
+      regionLabel: '韩剧',
+      tags: ['韩剧', '爱情片'],
+      moods: ['爱情'],
+      year: 2026,
+      episodesCount: 1,
+      rating: 8.5,
+      synopsis: '用于测试播放失败自动切换备用片源。',
+      source,
+      sourceName,
+      episodes,
+      ...(alternates ? { alternates } : {}),
+    });
+    const feed = {
+      source: '测试主源',
+      api: 'https://main.test/api.php/provide/vod/',
+      sources: [
+        { id: 'main', name: '测试主源', api: 'https://main.test/api.php/provide/vod/', count: 1 },
+        { id: 'alt', name: '测试备用源', api: 'https://alt.test/api.php/provide/vod/', count: 1 },
+      ],
+      updatedAt: new Date().toISOString(),
+      regions: { kr: [], cn: [], jp: [] },
+      catalog: [
+        makeShow(
+          'test-main',
+          '备用线路测试剧',
+          'main',
+          '测试主源',
+          [{ name: '第1集', url: 'https://media.test/bad.mp4' }],
+          [
+            {
+              source: 'alt',
+              sourceName: '测试备用源',
+              episodes: [{ name: '第1集', url: 'https://media.test/good.mp4' }],
+            },
+          ],
+        ),
+        ...Array.from({ length: 5 }, (_, index) =>
+          makeShow(
+            `fill-${index + 1}`,
+            `同题材填充剧${index + 1}`,
+            'main',
+            '测试主源',
+            [{ name: '第1集', url: 'https://media.test/good.mp4' }],
+          ),
+        ),
+      ],
+    };
+    await page.route('**/live-feed/feed.json', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(feed),
+      }),
+    );
+    await page.route('**/media.test/bad.mp4', (route) => route.abort());
+    await page.route('**/media.test/good.mp4', (route) =>
+      route.fulfill({ status: 200, contentType: 'video/mp4', body: videoBuffer }),
+    );
+
+    await openVideo(page);
+    await page.locator('.home-top .icon-btn--glass').click();
+    await page.locator('.search-field input').fill('备用线路测试剧');
+    await page.locator('.search-result').first().click();
+    await page.locator('.detail-overlay .detail-play').click();
+
+    await page.waitForFunction(() => {
+      const video = document.querySelector('video');
+      return video && video.readyState >= 2 && !video.paused;
+    });
+    const played = await page.evaluate(() => {
+      const video = document.querySelector('video');
+      return { src: video.currentSrc, hasError: Boolean(video.error) };
+    });
+    expect(played.src).toContain('good.mp4');
+    expect(played.hasError).toBe(false);
+    await expect(page.locator('.video-error')).toHaveCount(0);
+    await expect(page.locator('.player-topbar__title')).toContainText('测试备用源');
+    await expect(page.locator('.player-topbar__title')).toContainText('备用线路');
+    await expect(page.locator('.video-source-tag')).toContainText('测试备用源');
+    await expect(page.locator('.player-related .related-card').first()).toBeVisible();
   });
 });

@@ -16,11 +16,13 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { getBackdrop } from '../data/art';
-import { getEpisodeList } from '../data/catalog';
+import { getEpisodeCount, getEpisodeList } from '../data/catalog';
 import { formatTime } from '../lib/progress';
+import Poster from './Poster';
 
 const SPEED_STEPS = [1, 1.25, 1.5, 2, 0.75];
 const HIDE_DELAY = 3200;
+const MAX_LINE_ROUNDS = 2;
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -48,11 +50,17 @@ export default function Player({
   startAt = 0,
   autoplayNext = true,
   isFavorite = false,
+  allShows = [],
   onClose,
   onSaveProgress,
   onToggleFavorite,
+  onPlayShow,
 }) {
   const episodes = useMemo(() => getEpisodeList(show), [show]);
+  const alternates = useMemo(
+    () => (Array.isArray(show.alternates) ? show.alternates : []),
+    [show.alternates],
+  );
   const safeInitial = clamp(Number(initialEpisode) || 0, 0, Math.max(0, episodes.length - 1));
   const initialTime = Math.max(0, Number(startAt) || 0);
 
@@ -70,6 +78,8 @@ export default function Player({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pipSupported, setPipSupported] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
+  const [lineIndex, setLineIndex] = useState(0);
+  const [lineNotice, setLineNotice] = useState('');
 
   const videoRef = useRef(null);
   const wrapRef = useRef(null);
@@ -87,6 +97,12 @@ export default function Player({
   const autoplayRef = useRef(autoplayNext);
   const episodesRef = useRef(episodes);
   const actionsRef = useRef({});
+  const failedLinesRef = useRef(new Set());
+  const lineRoundRef = useRef(0);
+  const lineOptionsRef = useRef([]);
+  const lineIndexRef = useRef(0);
+  const videoFailRef = useRef(null);
+  const isDemoRef = useRef(false);
 
   // 记录最新播放状态，组件卸载时也能可靠保存进度
   const stateRef = useRef({
@@ -101,9 +117,46 @@ export default function Player({
   episodesRef.current = episodes;
   rateRef.current = rate;
 
-  const currentEpisode = episodes[episodeIndex];
-  const sourceUrl = currentEpisode?.src || '';
-  const isDemo = Boolean(currentEpisode?.isDemo);
+  // 同一集的可用播放线路：主线路 + 每个备选片源的同集地址
+  const lineOptions = useMemo(() => {
+    const options = [];
+    const primary = episodes[episodeIndex];
+    const primarySrc = primary?.src || '';
+    if (primarySrc) {
+      options.push({
+        key: 'main',
+        sourceName: show.sourceName || '当前线路',
+        src: primarySrc,
+        isDemo: Boolean(primary?.isDemo),
+      });
+    }
+    alternates.forEach((alt, altIndex) => {
+      const episode = Array.isArray(alt?.episodes) ? alt.episodes[episodeIndex] : null;
+      const src = episode?.url || '';
+      if (!src) return;
+      options.push({
+        key: `${alt?.source || 'alt'}-${altIndex}`,
+        sourceName: alt?.sourceName || `备用线路 ${altIndex + 1}`,
+        src,
+        isDemo: false,
+      });
+    });
+    return options;
+  }, [alternates, episodeIndex, episodes, show.sourceName]);
+
+  const safeLineIndex = clamp(lineIndex, 0, Math.max(0, lineOptions.length - 1));
+  const activeLine = lineOptions[safeLineIndex] || null;
+  const sourceUrl = activeLine?.src || '';
+  const isDemo = Boolean(activeLine?.isDemo);
+  lineOptionsRef.current = lineOptions;
+  lineIndexRef.current = safeLineIndex;
+  isDemoRef.current = isDemo;
+
+  const activeSourceName = isDemo
+    ? '演示片源'
+    : safeLineIndex > 0 && activeLine
+      ? `${activeLine.sourceName} · 备用线路`
+      : activeLine?.sourceName || show.sourceName || '自定义片源';
 
   const saveNow = useCallback(
     (force = true) => {
@@ -181,12 +234,85 @@ export default function Player({
     setLoading(value);
   };
 
+  const resetLineTracking = useCallback(() => {
+    failedLinesRef.current = new Set();
+    lineRoundRef.current = 0;
+    lineIndexRef.current = 0;
+    setLineNotice('');
+  }, []);
+
+  // 播放失败时不显示错误，自动按顺序切换到下一个备用片源线路
+  const failActiveLine = useCallback((failedKey = '') => {
+    const options = lineOptionsRef.current;
+    if (options.length === 0) {
+      setLineNotice('');
+      setError('这个片源没有可用的播放地址');
+      setSourceLoading(false);
+      playingRef.current = false;
+      setPlaying(false);
+      return;
+    }
+    const failed = failedLinesRef.current;
+    if (failedKey && failed.has(failedKey)) return;
+    if (failedKey) failed.add(failedKey);
+    const currentIndex = Math.max(
+      0,
+      options.findIndex((option) => option.key === failedKey),
+    );
+    let next = -1;
+    for (let step = 1; step <= options.length; step += 1) {
+      const idx = (currentIndex + step) % options.length;
+      if (!failed.has(options[idx].key)) {
+        next = idx;
+        break;
+      }
+    }
+    if (next === -1) {
+      if (lineRoundRef.current < MAX_LINE_ROUNDS - 1) {
+        lineRoundRef.current += 1;
+        failedLinesRef.current = new Set();
+        next = options.length > 1 ? (currentIndex + 1) % options.length : currentIndex;
+      } else {
+        setLineNotice('');
+        setError(
+          options.length > 1
+            ? '已自动尝试全部备用片源，仍无法播放，请稍后重试'
+            : videoErrorMessage(isDemoRef.current),
+        );
+        setSourceLoading(false);
+        playingRef.current = false;
+        setPlaying(false);
+        return;
+      }
+    }
+    const nextOption = options[next];
+    const staying = next === currentIndex;
+    pendingSeekRef.current = stateRef.current.time > 1 ? stateRef.current.time : 0;
+    setError('');
+    setSourceLoading(true);
+    setLineNotice(
+      staying
+        ? `正在重新连接 ${nextOption.sourceName}…`
+        : `当前片源加载失败，正在自动切换为 ${nextOption.sourceName}…`,
+    );
+    lineIndexRef.current = next;
+    setLineIndex(next);
+    if (staying) setReloadToken((value) => value + 1);
+  }, []);
+
   // 切换集数或重试时加载视频源（mp4 直链 / m3u8 via hls.js）
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return undefined;
     let disposed = false;
+    let handledFailure = false;
     let hlsInstance = null;
+    const fail = () => {
+      if (disposed || handledFailure) return;
+      handledFailure = true;
+      failActiveLine(activeLine?.key || '');
+    };
+    videoFailRef.current = fail;
 
     window.clearTimeout(nextTimerRef.current);
     setError('');
@@ -195,15 +321,28 @@ export default function Player({
     setBuffered(0);
     setCurrentTime(pendingSeekRef.current > 0 ? pendingSeekRef.current : 0);
     setDuration(0);
+    durationRef.current = 0;
+    stateRef.current.duration = 0;
     setControlsVisible(true);
     shouldPlayRef.current = true;
     playingRef.current = false;
     setPlaying(false);
 
     if (!sourceUrl) {
-      setError('这个片源没有可用的播放地址');
-      setSourceLoading(false);
-      return undefined;
+      fail();
+      return () => {
+        disposed = true;
+        if (videoFailRef.current === fail) videoFailRef.current = null;
+      };
+    }
+
+    // 重置媒体元素，避免上一条线路的错误/缓冲影响新线路
+    try {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    } catch {
+      // 忽略重置异常
     }
 
     if (isHlsUrl(sourceUrl) && video.canPlayType('application/vnd.apple.mpegurl') === '') {
@@ -211,8 +350,7 @@ export default function Player({
         .then(({ default: Hls }) => {
           if (disposed) return;
           if (!Hls.isSupported()) {
-            setError('当前浏览器不支持 HLS 播放');
-            setSourceLoading(false);
+            fail();
             return;
           }
           hlsInstance = new Hls({ enableWorker: true, maxBufferLength: 24 });
@@ -227,16 +365,12 @@ export default function Player({
               hlsInstance.recoverMediaError();
               return;
             }
-            setError(videoErrorMessage(isDemo));
-            setSourceLoading(false);
-            playingRef.current = false;
-            setPlaying(false);
+            fail();
           });
         })
         .catch(() => {
           if (disposed) return;
-          setError('播放器组件加载失败，请检查网络后重试');
-          setSourceLoading(false);
+          fail();
         });
     } else {
       video.src = sourceUrl;
@@ -245,10 +379,11 @@ export default function Player({
 
     return () => {
       disposed = true;
+      if (videoFailRef.current === fail) videoFailRef.current = null;
       if (hlsInstance) hlsInstance.destroy();
       if (hlsRef.current === hlsInstance) hlsRef.current = null;
     };
-  }, [episodeIndex, reloadToken, sourceUrl, isDemo]);
+  }, [activeLine, episodeIndex, failActiveLine, isDemo, reloadToken, safeLineIndex, sourceUrl]);
 
   const replayCurrent = useCallback(() => {
     const video = videoRef.current;
@@ -275,6 +410,9 @@ export default function Player({
         if (ended || error) {
           if (error) {
             pendingSeekRef.current = at > 1 ? at : stateRef.current.time;
+            resetLineTracking();
+            setError('');
+            setLineIndex(0);
             setReloadToken((value) => value + 1);
           } else {
             setEnded(false);
@@ -308,13 +446,16 @@ export default function Player({
       window.clearTimeout(nextTimerRef.current);
       stateRef.current = { episode: next, time: targetTime, duration: 0, savedAt: 0 };
       pendingSeekRef.current = targetTime;
+      resetLineTracking();
+      setError('');
+      setLineIndex(0);
       setEpisodeIndex(next);
       setEnded(false);
       setCurrentTime(targetTime);
       setDuration(0);
       setControlsVisible(true);
     },
-    [ended, error, playVideo, saveNow],
+    [ended, error, playVideo, resetLineTracking, saveNow],
   );
 
   const togglePlay = useCallback(() => {
@@ -322,6 +463,9 @@ export default function Player({
     if (!video) return;
     if (error) {
       pendingSeekRef.current = stateRef.current.time > 1 ? stateRef.current.time : 0;
+      resetLineTracking();
+      setError('');
+      setLineIndex(0);
       setReloadToken((value) => value + 1);
       return;
     }
@@ -336,7 +480,7 @@ export default function Player({
       video.pause();
     }
     wakeControls();
-  }, [ended, error, playVideo, replayCurrent, wakeControls]);
+  }, [ended, error, playVideo, replayCurrent, resetLineTracking, wakeControls]);
 
   const skipBy = useCallback((delta) => {
     const video = videoRef.current;
@@ -484,6 +628,9 @@ export default function Player({
   const handlePlaying = () => {
     setSourceLoading(false);
     setError('');
+    failedLinesRef.current = new Set();
+    lineRoundRef.current = 0;
+    setLineNotice('');
     playingRef.current = true;
     setPlaying(true);
     setControlsVisible(true);
@@ -550,10 +697,12 @@ export default function Player({
 
   const handleVideoError = () => {
     if (!sourceUrl) return;
-    setError(videoErrorMessage(isDemo));
-    setSourceLoading(false);
-    playingRef.current = false;
-    setPlaying(false);
+    const fail = videoFailRef.current;
+    if (typeof fail === 'function') {
+      fail();
+      return;
+    }
+    failActiveLine(activeLine?.key || '');
   };
 
   const handleSeekChange = (event) => {
@@ -592,6 +741,59 @@ export default function Player({
     }
   };
 
+  const relatedShows = useMemo(() => {
+    if (!Array.isArray(allShows) || allShows.length === 0) return [];
+    const ownTags = new Set(Array.isArray(show.tags) ? show.tags : []);
+    const ownMoods = new Set(Array.isArray(show.moods) ? show.moods : []);
+    const seen = new Set([show.id]);
+    const scored = [];
+    const sameRegion = [];
+    allShows.forEach((item) => {
+      if (!item || typeof item !== 'object' || !item.id || seen.has(item.id)) return;
+      seen.add(item.id);
+      const sharedTags = (Array.isArray(item.tags) ? item.tags : []).filter((tag) =>
+        ownTags.has(tag),
+      ).length;
+      const sharedMoods = (Array.isArray(item.moods) ? item.moods : []).filter((mood) =>
+        ownMoods.has(mood),
+      ).length;
+      const regionMatch = Boolean(item.region && item.region === show.region);
+      const score = sharedMoods * 3 + sharedTags * 2 + (regionMatch ? 1 : 0);
+      const entry = { item, score };
+      if (sharedMoods > 0 || sharedTags > 0) scored.push(entry);
+      else if (regionMatch) sameRegion.push(entry);
+    });
+    const byScore = (a, b) =>
+      b.score - a.score || (Number(b.item.year) || 0) - (Number(a.item.year) || 0);
+    scored.sort(byScore);
+    sameRegion.sort(byScore);
+    const picked = scored.slice(0, 8).map((entry) => entry.item);
+    if (picked.length < 6) {
+      for (const entry of sameRegion) {
+        if (picked.length >= 6) break;
+        picked.push(entry.item);
+      }
+    }
+    if (picked.length < 6) {
+      for (const item of allShows) {
+        if (picked.length >= 6) break;
+        if (item && item.id !== show.id && !picked.includes(item)) picked.push(item);
+      }
+    }
+    return picked.slice(0, 8);
+  }, [allShows, show]);
+
+  const relatedSubtitle = show.moods?.length
+    ? `与《${show.title}》同属「${show.moods.slice(0, 2).join(' / ')}」题材`
+    : `和《${show.title}》口味相近的剧集`;
+
+  const handleRelatedPlay = (item) => {
+    if (!item) return;
+    if (typeof onPlayShow === 'function') {
+      onPlayShow(item, { episode: 0, startAt: 0 });
+    }
+  };
+
   const progressPercent =
     duration > 0 ? clamp((currentTime / duration) * 100, 0, 100) : 0;
   const hasNext = episodeIndex < episodes.length - 1;
@@ -607,7 +809,7 @@ export default function Player({
           <div className="player-topbar__title">
             <h1>{show.title}</h1>
             <p>
-              第 {episodeIndex + 1} 集 / 全 {episodes.length} 集 · {isDemo ? '演示片源' : show.sourceName || '自定义片源'}
+              第 {episodeIndex + 1} 集 / 全 {episodes.length} 集 · {activeSourceName}
             </p>
           </div>
           {typeof onToggleFavorite === 'function' ? (
@@ -660,8 +862,9 @@ export default function Player({
           />
 
           {!error && loading ? (
-            <div className="video-loader" role="status" aria-label="视频加载中">
+            <div className="video-loader" role="status" aria-label={lineNotice || '视频加载中'}>
               <LoaderCircle size={30} className="spin" />
+              {lineNotice ? <span className="video-line-note">{lineNotice}</span> : null}
             </div>
           ) : null}
 
@@ -737,7 +940,13 @@ export default function Player({
                         <Volume2 size={18} strokeWidth={2.1} />
                       )}
                     </button>
-                    <span className="video-source-tag">{isDemo ? '演示片源' : show.sourceName || '我的片源'}</span>
+                    <span className="video-source-tag">
+                      {isDemo
+                        ? '演示片源'
+                        : `${activeLine?.sourceName || show.sourceName || '我的片源'}${
+                            safeLineIndex > 0 ? ' · 备用' : ''
+                          }`}
+                    </span>
                   </div>
                   <div className="video-buttons__right">
                     <button
@@ -788,6 +997,9 @@ export default function Player({
                   className="btn btn--light btn--sm"
                   onClick={() => {
                     pendingSeekRef.current = stateRef.current.time > 1 ? stateRef.current.time : 0;
+                    resetLineTracking();
+                    setError('');
+                    setLineIndex(0);
                     setReloadToken((value) => value + 1);
                   }}
                 >
@@ -883,12 +1095,49 @@ export default function Player({
             </div>
           </section>
 
+          {relatedShows.length > 0 ? (
+            <section className="player-related" aria-label="相关题材的视频">
+              <div className="player-section-head">
+                <div>
+                  <h3>相关题材的视频</h3>
+                  <p>{relatedSubtitle}</p>
+                </div>
+                <span className="player-ep-badge">同题材</span>
+              </div>
+              <div className="rail-scroll related-rail" role="group" aria-label="相关题材视频列表">
+                {relatedShows.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="show-card show-card--rail related-card"
+                    onClick={() => handleRelatedPlay(item)}
+                    aria-label={`播放相关剧集《${item.title}》`}
+                    data-related-id={item.id}
+                  >
+                    <div className="show-card__poster">
+                      <Poster show={item} />
+                      <span className="related-card__tag">{item.regionLabel || '相关'}</span>
+                    </div>
+                    <div className="show-card__info">
+                      <span className="show-card__title">{item.title}</span>
+                      <span className="show-card__meta">
+                        {item.moods?.[0] || item.regionLabel} · 全{getEpisodeCount(item)}集
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : null}
+
           <div className="player-tip">
             <Info size={14} strokeWidth={2.1} />
             <span>
               {isDemo
                 ? '演示片源为公开示例短片，不同集数会自动切换片段来模拟播放。'
-                : '若视频无法播放，请确认片源地址有效、允许跨域，且为 m3u8 或 mp4 格式。'}
+                : alternates.length > 0
+                  ? `播放失败会自动切换备用片源（已接入 ${alternates.length} 条备用线路），无需手动操作。`
+                  : '若视频无法播放，会自动重试当前片源，请稍候。'}
             </span>
           </div>
         </div>

@@ -3,7 +3,8 @@ import {
   AlertCircle,
   ArrowLeft,
   Check,
-  Database,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Flame,
   Heart,
@@ -19,8 +20,6 @@ import ZwlLogo from '../ZwlLogo';
 import { DIALECTS, getDialect, pickDialectLine } from '../../data/dialects';
 import { speakDialectText, stopSpeaking } from '../../lib/speech';
 import {
-  RECORD_DB_NAME,
-  RECORD_STORE_NAME,
   buildRecordEntry,
   clearRecords,
   deleteRecord,
@@ -46,7 +45,7 @@ const CHARACTERS = [
     clickExpression: 'love',
     clickAction: 'heart',
     clickLine: '嘿嘿，别戳啦～想听哪里的方言骂人？',
-    savedLine: '嘿嘿，这句已经存进数据库啦，想翻旧账随时来看～',
+    savedLine: '嘿嘿，这句已经帮你记下来啦，想翻旧账随时来看～',
     prompt: '笑眯眯地损人，软刀子最扎心～',
     placeholder: '选个方言，让天使娘来一句阴阳怪气的～',
   },
@@ -66,7 +65,7 @@ const CHARACTERS = [
     clickExpression: 'surprised',
     clickAction: 'stomp',
     clickLine: '喂喂，别戳我啦！要骂谁？先选方言！',
-    savedLine: '哼哼，火力全开的一句已经存进数据库啦！',
+    savedLine: '哼哼，火力全开的一句已经帮你记下来啦！',
     prompt: '方言火力拉满，专治各种不服～',
     placeholder: '选个方言，让恶魔娘替你痛快开骂～',
   },
@@ -97,6 +96,10 @@ export default function RecordApp({ onBack }) {
     [activeId],
   );
   const activeDialect = useMemo(() => getDialect(dialectId), [dialectId]);
+  const dialectIndex = useMemo(() => {
+    const index = DIALECTS.findIndex((item) => item.id === dialectId);
+    return index >= 0 ? index : 0;
+  }, [dialectId]);
 
   const refreshHistory = useCallback(async () => {
     const records = await listRecords();
@@ -211,6 +214,13 @@ export default function RecordApp({ onBack }) {
     setError('');
   };
 
+  // 左右小箭头按固定顺序切换方言：右箭头下一个，左箭头上一个，循环列表
+  const stepDialect = (step) => {
+    if (!activeId) return;
+    const nextIndex = (dialectIndex + step + DIALECTS.length) % DIALECTS.length;
+    selectDialect(DIALECTS[nextIndex].id);
+  };
+
   const refreshLine = () => {
     if (!activeId) return;
     stopSpeech();
@@ -222,7 +232,7 @@ export default function RecordApp({ onBack }) {
     if (!activeId || saving) return;
     const content = draft.trim();
     if (!content) {
-      setError('先写一句再存进数据库吧～');
+      setError('先写一句再保存吧～');
       return;
     }
     setSaving(true);
@@ -232,10 +242,10 @@ export default function RecordApp({ onBack }) {
       await refreshHistory();
       setSaved(true);
       const meta = CHARACTERS.find((item) => item.id === activeId);
-      setBubbles((prev) => ({ ...prev, [activeId]: meta?.savedLine || '已经存进数据库啦～' }));
+      setBubbles((prev) => ({ ...prev, [activeId]: meta?.savedLine || '已经帮你记下来啦～' }));
       setPose(activeId, meta?.clickExpression || 'happy', meta?.clickAction || 'heart');
     } catch (err) {
-      setError(err?.message || '存入数据库失败，请稍后再试');
+      setError(err?.message || '保存失败，请稍后再试');
     } finally {
       setSaving(false);
     }
@@ -268,7 +278,7 @@ export default function RecordApp({ onBack }) {
     const confirmed =
       typeof window === 'undefined' || typeof window.confirm !== 'function'
         ? true
-        : window.confirm('确定清空数据库里的全部方言记录吗？此操作不能恢复。');
+        : window.confirm('确定清空全部方言记录吗？此操作不能恢复。');
     if (!confirmed) return;
     try {
       await clearRecords();
@@ -298,20 +308,20 @@ export default function RecordApp({ onBack }) {
           <ZwlLogo className="game-brand__logo" decorative />
         </div>
         <span
-          className="record-db-chip"
-          title={`记录保存在 IndexedDB 数据库 ${RECORD_DB_NAME}`}
+          className="record-chip"
+          title={`${DIALECTS.length} 种方言，点击句子就能朗读`}
         >
-          <Database size={14} aria-hidden="true" />
-          <span>数据库</span>
+          <MessagesSquare size={14} aria-hidden="true" />
+          <span>方言 {DIALECTS.length} 种</span>
         </span>
       </header>
 
       <main className="record-main">
         <section className="record-intro" aria-label="方言骂人说明">
-          <p className="record-kicker">ZWL ROAST · DATABASE</p>
+          <p className="record-kicker">ZWL ROAST · DIALECT</p>
           <h1>今天想用哪句方言骂人？</h1>
           <p>
-            选一种方言，让天使娘或恶魔娘替你开骂；点句子就能朗读，写好的句子会存进数据库，想翻旧账随时来看。
+            选一种方言，让天使娘或恶魔娘替你开骂；点句子就能朗读，写好的句子会帮你记下来，想翻旧账随时来看。
           </p>
         </section>
 
@@ -370,20 +380,18 @@ export default function RecordApp({ onBack }) {
 
         <section
           className="record-history"
-          aria-label="数据库里的方言记录"
+          aria-label="方言记录"
           data-db-state={dbState}
           data-testid="record-db"
         >
           <div className="record-history__head">
             <h2>
-              <Database size={15} aria-hidden="true" /> 数据库里的方言记录
+              <MessagesSquare size={15} aria-hidden="true" /> 方言记录
             </h2>
             <span>{history.length} 条</span>
           </div>
           <div className="record-db-bar">
-            <span className="record-db-bar__name" title="浏览器内置数据库 IndexedDB">
-              IndexedDB · {RECORD_DB_NAME} / {RECORD_STORE_NAME}
-            </span>
+            <span className="record-db-bar__name">保存在当前设备 · 可随时导出</span>
             <div className="record-db-bar__actions">
               <button
                 type="button"
@@ -399,7 +407,7 @@ export default function RecordApp({ onBack }) {
                 className="record-db-action record-db-action--danger"
                 onClick={handleClear}
                 disabled={!history.length}
-                aria-label="清空数据库记录"
+                aria-label="清空方言记录"
               >
                 <Trash2 size={13} aria-hidden="true" /> 清空
               </button>
@@ -436,7 +444,7 @@ export default function RecordApp({ onBack }) {
                     </button>
                     <div className="record-history__foot">
                       <span className="record-history__tag">
-                        <Database size={11} aria-hidden="true" /> 已存入数据库 · {item.style}
+                        <Check size={11} aria-hidden="true" /> 已保存 · {item.style}
                       </span>
                       <button
                         type="button"
@@ -454,8 +462,8 @@ export default function RecordApp({ onBack }) {
           ) : (
             <p className="record-history__empty">
               {dbState === 'loading'
-                ? '正在读取数据库…'
-                : '数据库里还没有方言记录，让天使娘或恶魔娘骂一句试试～'}
+                ? '正在读取记录…'
+                : '还没有方言记录，让天使娘或恶魔娘骂一句试试～'}
             </p>
           )}
         </section>
@@ -493,9 +501,9 @@ export default function RecordApp({ onBack }) {
                 <span className="record-sent__icon" aria-hidden="true">
                   <Check size={26} strokeWidth={3} />
                 </span>
-                <h3>已经存入数据库啦！</h3>
+                <h3>已经保存好啦！</h3>
                 <p>
-                  {activeMeta.name}用「{activeDialect.name}」骂了一句，已经保存到数据库。
+                  {activeMeta.name}用「{activeDialect.name}」骂了一句，已经帮你记下来啦。
                 </p>
                 <p className="record-saved__quote">
                   <button
@@ -509,10 +517,6 @@ export default function RecordApp({ onBack }) {
                     <Volume2 size={14} aria-hidden="true" />
                   </button>
                 </p>
-                <div className="record-sent__db">
-                  <Database size={13} aria-hidden="true" /> IndexedDB · {RECORD_DB_NAME} /{' '}
-                  {RECORD_STORE_NAME}
-                </div>
                 <div className="record-sent__actions">
                   <button type="button" className="record-ghost" onClick={handleAgain}>
                     再来一句
@@ -525,27 +529,44 @@ export default function RecordApp({ onBack }) {
             ) : (
               <form className="record-form" onSubmit={handleSubmit}>
                 <p className="record-sheet__hint">
-                  {activeMeta.prompt} 挑个方言，不满意就点「换一句」、直接改字，或点「朗读」听它念出来。
+                  {activeMeta.prompt} 用左右小箭头换方言，不满意就点「换一句」、直接改字，或点「朗读」听它念出来。
                 </p>
 
                 <div className="dialect-section">
                   <span className="dialect-section__label">
                     选择方言 <b>{DIALECTS.length}</b> 种
                   </span>
-                  <div className="dialect-chips" role="radiogroup" aria-label="选择方言">
-                    {DIALECTS.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={item.id === dialectId}
-                        className={`dialect-chip ${item.id === dialectId ? 'is-active' : ''}`}
-                        style={{ '--dialect-color': item.color }}
-                        onClick={() => selectDialect(item.id)}
-                      >
-                        {item.name}
-                      </button>
-                    ))}
+                  <div className="dialect-nav" role="group" aria-label="切换方言">
+                    <button
+                      type="button"
+                      className="dialect-arrow dialect-arrow--prev"
+                      onClick={() => stepDialect(-1)}
+                      aria-label="上一个方言"
+                      title="上一个方言"
+                    >
+                      <ChevronLeft size={20} aria-hidden="true" />
+                    </button>
+                    <div
+                      className="dialect-current"
+                      role="status"
+                      aria-live="polite"
+                      data-dialect-id={activeDialect.id}
+                      style={{ '--dialect-color': activeDialect.color }}
+                    >
+                      <strong>{activeDialect.name}</strong>
+                      <span>
+                        {activeDialect.region} · {dialectIndex + 1} / {DIALECTS.length}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="dialect-arrow dialect-arrow--next"
+                      onClick={() => stepDialect(1)}
+                      aria-label="下一个方言"
+                      title="下一个方言"
+                    >
+                      <ChevronRight size={20} aria-hidden="true" />
+                    </button>
                   </div>
                 </div>
 
@@ -570,9 +591,6 @@ export default function RecordApp({ onBack }) {
                   autoFocus
                 />
                 <div className="record-form__pills">
-                  <span className="record-db-pill">
-                    <Database size={12} aria-hidden="true" /> 存入数据库 · IndexedDB
-                  </span>
                   <span
                     className="record-dialect-pill"
                     style={{ '--dialect-color': activeDialect.color }}
@@ -619,7 +637,7 @@ export default function RecordApp({ onBack }) {
                       </>
                     ) : (
                       <>
-                        <Database size={16} aria-hidden="true" /> 存入数据库
+                        <Check size={16} aria-hidden="true" /> 保存
                       </>
                     )}
                   </button>

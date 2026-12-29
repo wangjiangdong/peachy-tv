@@ -67,6 +67,27 @@ describe('默认片源接口快照', () => {
     });
   });
 
+  it('多源聚合时同一部剧保留备用线路，供播放失败自动切换', () => {
+    const withAlt = FEED.catalog.filter(
+      (show) => Array.isArray(show.alternates) && show.alternates.length > 0,
+    );
+    expect(withAlt.length).toBeGreaterThan(0);
+    withAlt.forEach((show) => {
+      expect(show.alternates.length).toBeLessThanOrEqual(2);
+      show.alternates.forEach((alt) => {
+        expect(typeof alt.source).toBe('string');
+        expect(typeof alt.sourceName).toBe('string');
+        expect(alt.sourceName.length).toBeGreaterThan(0);
+        expect(alt.source).not.toBe(show.source);
+        expect(alt.episodes.length).toBeGreaterThan(0);
+        expect(alt.episodes.length).toBeLessThanOrEqual(40);
+        alt.episodes.forEach((episode) => {
+          expect(episode.url).toMatch(/^https:\/\/.+\.m3u8(\?|#|$)/i);
+        });
+      });
+    });
+  });
+
   it('首页三个地区的内容分别带有对应的地区标签', () => {
     const catalogIds = new Set(FEED.catalog.map((show) => show.id));
     const expected = { kr: '韩剧', cn: '国产剧', jp: '日剧' };
@@ -128,6 +149,35 @@ describe('默认片源数据整理', () => {
     expect(groups.kr).toHaveLength(1);
     expect(groups.all).toHaveLength(2);
     expect(buildRegionGroups(null)).toBeNull();
+  });
+
+  it('保留多片源备用线路并清洗掉无效的备用地址', () => {
+    const payload = {
+      regions: {},
+      catalog: [
+        makeShow('x', {
+          alternates: [
+            {
+              source: 'alt',
+              sourceName: '备用源',
+              episodes: [
+                { name: '第1集', url: 'https://cdn.example.com/x1.m3u8' },
+                { name: '无效', url: '' },
+              ],
+            },
+            { source: 'empty', sourceName: '空源', episodes: [] },
+          ],
+        }),
+      ],
+    };
+    const feed = normalizeLiveFeed(payload);
+    expect(feed.catalog[0].alternates).toHaveLength(1);
+    expect(feed.catalog[0].alternates[0]).toMatchObject({
+      source: 'alt',
+      sourceName: '备用源',
+    });
+    expect(feed.catalog[0].alternates[0].episodes).toHaveLength(1);
+    expect(feed.catalog[0].alternates[0].episodes[0].url).toBe('https://cdn.example.com/x1.m3u8');
   });
 
   it('缺少可用内容时抛出明确错误', () => {

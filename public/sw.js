@@ -1,5 +1,5 @@
 /* ZWL · 轻量离线缓存 Service Worker（使用相对路径，兼容 GitHub Pages 子路径部署） */
-const CACHE_NAME = 'peachy-tv-v7';
+const CACHE_NAME = 'peachy-tv-v8';
 const SCOPE = self.registration.scope;
 const scoped = (path) => new URL(path, SCOPE).href;
 

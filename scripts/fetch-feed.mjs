@@ -62,7 +62,17 @@ const ZY_CONFIG_URLS = [
   'https://api.github.com/repos/2hacc/Video/contents/zy.json?ref=main',
 ];
 
-const MAX_SOURCES = 20;
+// 用户指定的 TVBox 多仓订阅：包含多个子仓配置链接，只在其中提取苹果 CMS JSON 接口
+const MULTI_REPO_URLS = [
+  'https://raw.githubusercontent.com/Lightconer/tvbox-ysc-config/main/output/多仓订阅.json',
+  'https://cdn.jsdelivr.net/gh/Lightconer/tvbox-ysc-config@main/output/多仓订阅.json',
+  'https://raw.iqiq.io/Lightconer/tvbox-ysc-config/main/output/多仓订阅.json',
+];
+const MULTI_REPO_MAX_LINKS = 16;
+const MAX_ALTERNATES = 2;
+const MAX_ALTERNATE_EPISODES = 40;
+
+const MAX_SOURCES = 24;
 const MAX_REGION_SHOWS = 100;
 const MAX_CATALOG_SHOWS = 900;
 const MAX_EPISODES = 120;
@@ -102,10 +112,106 @@ function expandUrls(def) {
 function normalizeApiKey(raw) {
   try {
     const url = new URL(String(raw || '').trim());
-    return `${url.hostname.replace(/^www\./i, '').toLowerCase()}${url.pathname.replace(/\/+$/, '').toLowerCase()}`;
+    const key = `${url.hostname.replace(/^www\./i, '').toLowerCase()}${url.pathname.replace(/\/+$/, '').toLowerCase()}`;
+    // 同一接口常带 /from/xxx 输出后缀，视为同一片源
+    return key.replace(/\/from\/[^/]+$/, '');
   } catch {
     return '';
   }
+}
+
+// 清理多仓站点名称中的表情与分隔符，得到简洁的中文片源名
+function cleanSiteName(raw) {
+  const tokens = String(raw ?? '')
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, ' ')
+    .split(/[┃|｜·•\s]+/)
+    .map((token) => token.replace(/[【】\[\]（）()]/g, '').trim())
+    .filter((token) => token && token !== '影视' && token !== '直连' && token !== '切');
+  return tokens.join('') || String(raw ?? '').trim();
+}
+
+// 把带代理前缀的 raw.githubusercontent 链接还原成直连 / 镜像候选地址
+function expandRepoUrl(raw) {
+  const value = String(raw || '').trim();
+  if (!/^https?:\/\//i.test(value)) return [];
+  const candidates = [];
+  const add = (url) => {
+    if (url && !candidates.includes(url)) candidates.push(url);
+  };
+  let inner = value;
+  [
+    /^https?:\/\/gh-proxy\.(?:org|com)\//i,
+    /^https?:\/\/ghproxy\.cn\//i,
+    /^https?:\/\/github\.moeyy\.xyz\//i,
+    /^https?:\/\/gh\.jasonzeng\.dev\//i,
+  ].forEach((pattern) => {
+    inner = inner.replace(pattern, '');
+  });
+  add(value);
+  add(inner);
+  const github = inner.match(/^https?:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/i);
+  if (github) {
+    const [, owner, repo, branch, rest] = github;
+    add(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${rest}`);
+    add(`https://cdn.jsdelivr.net/gh/${owner}/${repo}@${branch}/${rest}`);
+    add(`https://raw.iqiq.io/${owner}/${repo}/${branch}/${rest}`);
+  }
+  return candidates;
+}
+
+async function fetchRepoConfig(rawUrl) {
+  for (const url of expandRepoUrl(rawUrl)) {
+    try {
+      const payload = await requestJson(url, {
+        timeoutMs: 9000,
+        attempts: 1,
+        headers: { Accept: 'application/json, text/plain, */*' },
+      });
+      return payload && typeof payload === 'object' ? payload : null;
+    } catch {
+      // 换下一个镜像地址重试
+    }
+  }
+  return null;
+}
+
+async function fetchMultiRepoSites() {
+  let subscription = null;
+  for (const url of MULTI_REPO_URLS) {
+    try {
+      const payload = await requestJson(url, {
+        timeoutMs: 10000,
+        attempts: 1,
+        headers: { Accept: 'application/json, text/plain, */*' },
+      });
+      if (payload && Array.isArray(payload.urls) && payload.urls.length > 0) {
+        subscription = payload;
+        console.log(`[fetch-feed] 已读取多仓订阅 ${url}（${payload.urls.length} 个子仓）`);
+        break;
+      }
+    } catch (error) {
+      console.warn(`[fetch-feed] 多仓订阅 ${url} 读取失败：${error?.cause?.code || error?.message || error}`);
+    }
+  }
+  if (!subscription) return [];
+
+  const links = subscription.urls
+    .map((entry) => (typeof entry === 'string' ? entry : entry?.url))
+    .filter((url) => typeof url === 'string' && /^https?:\/\//i.test(url.trim()))
+    .slice(0, MULTI_REPO_MAX_LINKS);
+  const configs = await Promise.all(links.map((url) => fetchRepoConfig(url)));
+  const sites = [];
+  configs.forEach((payload, index) => {
+    if (!payload || !Array.isArray(payload.sites)) return;
+    payload.sites.forEach((site) => {
+      if (site && Array.isArray(site.api)) return; // 多线路数组暂不处理
+      if (site && typeof site === 'object') {
+        sites.push({ ...site, group: site.group || '多仓订阅', _repo: index });
+      }
+    });
+  });
+  console.log(`[fetch-feed] 多仓订阅子配置共读取 ${sites.length} 个站点`);
+  return sites;
 }
 
 // 把配置中的接口地址（多为 /at/xml 输出格式）转换为可直接返回 JSON 的苹果 CMS 地址
@@ -173,7 +279,8 @@ function buildExtraDefinitions(sites, existingDefs) {
   sites.forEach((site, index) => {
     if (!site || site.isActive === false) return;
     if (site.type != null && Number(site.type) !== 1) return;
-    const name = String(site.name ?? site.key ?? '').trim();
+    const rawName = String(site.name ?? site.key ?? '').trim();
+    const name = site.group === '多仓订阅' ? cleanSiteName(rawName) : rawName;
     if (!name || names.has(name)) return;
     if (EXCLUDED_SOURCE_NAMES.has(name) || SKIPPED_SOURCE_NAME_RE.test(name)) return;
     const urls = toJsonApiUrls(site.api);
@@ -367,7 +474,10 @@ function slimShow(show) {
 
 function matchesRegionBucket(show, key) {
   const label = REGION_LABELS[key];
-  return show.region === key || show.regionLabel === label || (show.tags ?? []).includes(label);
+  const hasLabel = show.regionLabel === label || (show.tags ?? []).includes(label);
+  // 剧集已归属韩/国/日剧时，必须与目标地区一致，避免多标签剧集串到其他地区列表
+  if (['kr', 'cn', 'jp'].includes(show.region)) return show.region === key && hasLabel;
+  return hasLabel;
 }
 
 async function collectFromSource(def, probed) {
@@ -438,10 +548,11 @@ async function main() {
   const existing = fs.existsSync(OUTPUT_FILE) ? fs.readFileSync(OUTPUT_FILE, 'utf8') : '';
   const baseDefinitions = SOURCE_DEFINITIONS.filter((def) => !EXCLUDED_SOURCE_NAMES.has(def.name));
   const zySites = await fetchZyConfig();
-  const extraDefinitions = buildExtraDefinitions(zySites, baseDefinitions);
+  const multiSites = await fetchMultiRepoSites();
+  const extraDefinitions = buildExtraDefinitions([...zySites, ...multiSites], baseDefinitions);
   const definitions = [...baseDefinitions, ...extraDefinitions];
   console.log(
-    `[fetch-feed] 开始探测 ${definitions.length} 个电视剧接口（内置 ${baseDefinitions.length} 个 + 聚合配置 ${extraDefinitions.length} 个）…`,
+    `[fetch-feed] 开始探测 ${definitions.length} 个电视剧接口（内置 ${baseDefinitions.length} 个 + 聚合配置 ${extraDefinitions.length} 个，其中多仓 ${multiSites.length} 个站点）…`,
   );
 
   const probes = await runPool(
@@ -475,15 +586,45 @@ async function main() {
   const regions = { kr: [], cn: [], jp: [] };
   const regionTitleSets = { kr: new Set(), cn: new Set(), jp: new Set() };
   const catalog = [];
-  const catalogTitles = new Set();
+  const catalogByTitle = new Map();
   const sourceStats = [];
 
-  const pushCatalog = (show) => {
-    const titleKey = normalizeTitle(show.title);
-    if (!titleKey || catalogTitles.has(titleKey) || catalog.length >= MAX_CATALOG_SHOWS) return false;
-    catalogTitles.add(titleKey);
-    catalog.push(show);
+  const attachAlternate = (target, show) => {
+    if (!target || show.source === target.source) return false;
+    const list = Array.isArray(target.alternates) ? target.alternates : [];
+    if (list.length >= MAX_ALTERNATES) return false;
+    const firstUrl = show.episodes?.[0]?.url;
+    if (
+      list.some(
+        (alt) =>
+          alt.source === show.source ||
+          (firstUrl && Array.isArray(alt.episodes) && alt.episodes.some((ep) => ep.url === firstUrl)),
+      )
+    ) {
+      return false;
+    }
+    const episodes = (Array.isArray(show.episodes) ? show.episodes : [])
+      .filter((episode) => episode?.url && /^https:\/\/.+\.m3u8(\?|#|$)/i.test(episode.url))
+      .slice(0, MAX_ALTERNATE_EPISODES)
+      .map((episode) => ({ name: episode.name || '', url: episode.url }));
+    if (episodes.length === 0) return false;
+    target.alternates = [...list, { source: show.source, sourceName: show.sourceName, episodes }];
     return true;
+  };
+
+  // 同一部剧在多个接口出现时，保留首个作为主线路，其余来源的选集挂到 alternates 作为备用线路
+  const registerShow = (show) => {
+    const titleKey = normalizeTitle(show.title);
+    if (!titleKey) return { entry: null, added: false };
+    const existing = catalogByTitle.get(titleKey);
+    if (existing) {
+      if (attachAlternate(existing, show)) return { entry: existing, added: false, attached: true };
+      return { entry: existing, added: false };
+    }
+    if (catalog.length >= MAX_CATALOG_SHOWS) return { entry: null, added: false };
+    catalogByTitle.set(titleKey, show);
+    catalog.push(show);
+    return { entry: show, added: true };
   };
 
   collected.forEach((result) => {
@@ -491,17 +632,24 @@ async function main() {
     ['kr', 'cn', 'jp'].forEach((key) => {
       result.out[key].forEach((show) => {
         const titleKey = normalizeTitle(show.title);
-        if (!titleKey || regionTitleSets[key].has(titleKey)) return;
-        if (regions[key].length >= MAX_REGION_SHOWS) return;
+        if (!titleKey) return;
+        const existing = catalogByTitle.get(titleKey);
+        if (existing) {
+          if (attachAlternate(existing, show)) contributed += 1;
+          return;
+        }
+        if (regionTitleSets[key].has(titleKey) || regions[key].length >= MAX_REGION_SHOWS) return;
         // 只有真正进入总片库的剧集才加入地区列表，保证地区列表始终是片库的子集
-        if (!pushCatalog(show)) return;
+        const registered = registerShow(show);
+        if (!registered.added) return;
         regionTitleSets[key].add(titleKey);
-        regions[key].push(show);
+        regions[key].push(registered.entry);
         contributed += 1;
       });
     });
     result.out.other.forEach((show) => {
-      if (pushCatalog(show)) contributed += 1;
+      const registered = registerShow(show);
+      if (registered.added || registered.attached) contributed += 1;
     });
     if (contributed > 0) {
       sourceStats.push({

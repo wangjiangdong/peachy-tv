@@ -15,13 +15,39 @@ function isValidShow(show) {
   );
 }
 
+function normalizeAlternates(show) {
+  if (!Array.isArray(show.alternates) || show.alternates.length === 0) return show;
+  const alternates = show.alternates
+    .map((alt) => {
+      if (!alt || typeof alt !== 'object') return null;
+      const episodes = (Array.isArray(alt.episodes) ? alt.episodes : [])
+        .filter((episode) => episode && typeof episode.url === 'string' && /\S/.test(episode.url))
+        .map((episode) => ({
+          name: typeof episode.name === 'string' ? episode.name : '',
+          url: episode.url,
+        }));
+      if (episodes.length === 0) return null;
+      return {
+        source: typeof alt.source === 'string' ? alt.source : '',
+        sourceName:
+          typeof alt.sourceName === 'string' && alt.sourceName.trim()
+            ? alt.sourceName.trim()
+            : '备用线路',
+        episodes,
+      };
+    })
+    .filter(Boolean);
+  if (alternates.length === 0) return show;
+  return { ...show, alternates };
+}
+
 function dedupeShows(...lists) {
   const seen = new Set();
   const result = [];
   lists.flat().forEach((show) => {
     if (!isValidShow(show) || seen.has(show.id)) return;
     seen.add(show.id);
-    result.push(show);
+    result.push(normalizeAlternates(show));
   });
   return result;
 }
@@ -42,6 +68,21 @@ export function normalizeLiveFeed(payload) {
   if (catalog.length === 0) {
     throw new Error('片源数据为空');
   }
+  // 同名剧集可能先出现在地区列表里，这里让 catalog 保留对应的备用线路信息
+  const rawAltById = new Map();
+  rawCatalog.forEach((show) => {
+    if (show && typeof show.id === 'string' && Array.isArray(show.alternates)) {
+      rawAltById.set(show.id, show.alternates);
+    }
+  });
+  catalog.forEach((show) => {
+    if (Array.isArray(show.alternates)) return;
+    const alternates = rawAltById.get(show.id);
+    if (Array.isArray(alternates) && alternates.length > 0) {
+      const merged = normalizeAlternates({ ...show, alternates });
+      if (merged.alternates) show.alternates = merged.alternates;
+    }
+  });
   Object.keys(regions).forEach((key) => {
     if (regions[key].length === 0) regions[key] = catalog;
   });

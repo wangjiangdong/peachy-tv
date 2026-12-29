@@ -84,6 +84,12 @@ async function expectNoMailUi(page) {
   expect(text).not.toContain('Web3Forms');
 }
 
+async function expectNoDbUi(page) {
+  const text = await page.locator('body').innerText();
+  expect(text).not.toMatch(/数据库|IndexedDB|peachy-tv-db|存入数据库/i);
+  await expect(page.locator('.record-db-chip, .record-db-pill, .record-sent__db')).toHaveCount(0);
+}
+
 test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
   test('启动先出现粉蓝渐变圆形选择页，ZWL 连笔字标与三个入口可用', async ({ page }) => {
     await page.goto('/');
@@ -254,7 +260,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(card).toHaveAttribute('data-status', 'playing');
   });
 
-  test('记录页：方言骂人、切换方言与换一句、存入数据库且不再有邮件功能', async ({ page }) => {
+  test('记录页：方言骂人、左右箭头按顺序切换方言、换一句、保存记录且不再有邮件功能', async ({ page }) => {
     await page.goto('/');
     await page.locator('.entry-choice--record').click();
 
@@ -265,41 +271,50 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(page.locator('.record-card--demon')).toContainText('火力全开');
     await expect(page.locator('.record-card .pet')).toHaveCount(2);
     await expect(page.locator('.record-disclaimer')).toContainText('纯属搞笑吐槽');
-    await expect(page.locator('.record-db-chip')).toContainText('数据库');
+    await expect(page.locator('.record-chip')).toContainText('方言 11 种');
     await expect(page.locator('.game-brand__logo')).toBeVisible();
     await expect(page.locator('.record-mail-chip')).toHaveCount(0);
     await expectNoMailUi(page);
+    await expectNoDbUi(page);
 
     const history = page.locator('[data-testid="record-db"]');
     await expect(history).toHaveAttribute('data-db-state', 'ready');
     await expect(page.locator('.record-history__empty')).toContainText('还没有方言记录');
-    await expect(page.locator('.record-db-bar__name')).toContainText('peachy-tv-db / records');
+    await expect(page.locator('.record-db-bar__name')).toContainText('保存在当前设备');
     await expect(page.locator('[aria-label="导出记录文件"]')).toBeDisabled();
-    await expect(page.locator('[aria-label="清空数据库记录"]')).toBeDisabled();
+    await expect(page.locator('[aria-label="清空方言记录"]')).toBeDisabled();
 
     // 天使娘：绵里藏针
     await page.locator('.record-card--angel .record-write-btn').click();
     let sheet = page.locator('.record-sheet');
     await expect(sheet).toBeVisible();
     await expect(sheet.locator('h2')).toContainText('找天使娘方言骂人');
-    await expect(sheet.locator('.dialect-chip')).toHaveCount(11);
-    await expect(sheet.locator('.dialect-chip', { hasText: '重庆话' })).toHaveCount(1);
-    await expect(sheet.locator('.dialect-chip', { hasText: '四川话' })).toHaveAttribute(
-      'aria-checked',
-      'true',
-    );
+    await expect(sheet.locator('.dialect-chip')).toHaveCount(0);
+    const prevBtn = sheet.locator('.dialect-arrow--prev');
+    const nextBtn = sheet.locator('.dialect-arrow--next');
+    await expect(prevBtn).toHaveAttribute('aria-label', '上一个方言');
+    await expect(nextBtn).toHaveAttribute('aria-label', '下一个方言');
+    await expect(sheet.locator('.dialect-current')).toContainText('四川话');
+    await expect(sheet.locator('.dialect-current')).toHaveAttribute('data-dialect-id', 'sichuan');
     const angelLine = await sheet.locator('#record-input').inputValue();
     expect(angelLine.length).toBeGreaterThan(4);
 
-    await sheet.locator('.dialect-chip', { hasText: '东北话' }).click();
-    await expect(sheet.locator('.dialect-chip', { hasText: '东北话' })).toHaveAttribute(
-      'aria-checked',
-      'true',
-    );
-    await expect(sheet.locator('[role="radio"][aria-checked="true"]')).toHaveCount(1);
+    // 左箭头上一个（循环到最后一个），右箭头下一个（按固定顺序）
+    await prevBtn.click();
+    await expect(sheet.locator('.dialect-current')).toContainText('山东话');
+    await expect(sheet.locator('.dialect-current')).toHaveAttribute('data-dialect-id', 'shandong');
+    await nextBtn.click();
+    await expect(sheet.locator('.dialect-current')).toContainText('四川话');
+    await nextBtn.click();
+    await expect(sheet.locator('.dialect-current')).toContainText('重庆话');
+    await expect(sheet.locator('.dialect-current')).toHaveAttribute('data-dialect-id', 'chongqing');
+    await nextBtn.click();
+    await expect(sheet.locator('.dialect-current')).toContainText('东北话');
+    await expect(sheet.locator('.dialect-current')).toHaveAttribute('data-dialect-id', 'dongbei');
     await expect(sheet.locator('#record-input')).not.toHaveValue(angelLine);
     await expect(sheet.locator('.record-dialect-pill')).toContainText('东北话');
     await expect(sheet.locator('.record-dialect-pill')).toContainText('阴阳怪气');
+    await expectNoDbUi(page);
 
     const beforeRefresh = await sheet.locator('#record-input').inputValue();
     await sheet.locator('.record-refresh').click();
@@ -307,9 +322,10 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await sheet.locator('#record-input').fill('测试用东北话来一句方言吐槽');
     await sheet.locator('.record-form .record-primary').click();
 
-    await expect(sheet.locator('.record-saved')).toContainText('已经存入数据库啦');
+    await expect(sheet.locator('.record-saved')).toContainText('已经保存好啦');
     await expect(sheet.locator('.record-saved__quote')).toContainText('测试用东北话来一句方言吐槽');
-    await expect(sheet.locator('.record-sent__db')).toContainText('IndexedDB · peachy-tv-db / records');
+    await expect(sheet.locator('.record-sent__db')).toHaveCount(0);
+    await expectNoDbUi(page);
     await expectNoMailUi(page);
 
     await expect.poll(async () => (await readDbRecords(page)).length).toBe(1);
@@ -344,20 +360,26 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(angelItem).toHaveAttribute('data-dialect', 'dongbei');
     await expect(angelItem.locator('.record-history__who')).toContainText('天使娘');
     await expect(angelItem.locator('.record-history__who')).toContainText('东北话');
-    await expect(angelItem.locator('.record-history__tag')).toContainText('已存入数据库 · 绵里藏针');
+    await expect(angelItem.locator('.record-history__tag')).toContainText('已保存 · 绵里藏针');
     await expect(page.locator('[aria-label="导出记录文件"]')).toBeEnabled();
-    await expect(page.locator('[aria-label="清空数据库记录"]')).toBeEnabled();
+    await expect(page.locator('[aria-label="清空方言记录"]')).toBeEnabled();
+    await expectNoDbUi(page);
+    await expectNoMailUi(page);
 
-    // 恶魔娘：火力全开
+    // 恶魔娘：火力全开；方言停留在上一次切到的东北话，右箭头下一个是广东话
     await page.locator('.record-card--demon .record-write-btn').click();
     sheet = page.locator('.record-sheet');
     await expect(sheet.locator('h2')).toContainText('找恶魔娘方言骂人');
-    await sheet.locator('.dialect-chip', { hasText: '广东话' }).click();
+    await expect(sheet.locator('.dialect-current')).toHaveAttribute('data-dialect-id', 'dongbei');
+    await sheet.locator('.dialect-arrow--next').click();
+    await expect(sheet.locator('.dialect-current')).toContainText('广东话');
+    await expect(sheet.locator('.dialect-current')).toHaveAttribute('data-dialect-id', 'guangdong');
     await expect(sheet.locator('.record-dialect-pill')).toContainText('广东话');
     await expect(sheet.locator('.record-dialect-pill')).toContainText('毒舌开骂');
     await sheet.locator('#record-input').fill('恶魔娘广东话开骂测试');
     await sheet.locator('.record-form .record-primary').click();
-    await expect(sheet.locator('.record-saved')).toContainText('已经存入数据库啦');
+    await expect(sheet.locator('.record-saved')).toContainText('已经保存好啦');
+    await expectNoDbUi(page);
     await expectNoMailUi(page);
     await sheet.locator('.record-sent__actions .record-primary').click();
 
@@ -367,8 +389,9 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(demonItem).toHaveAttribute('data-dialect', 'guangdong');
     await expect(demonItem.locator('.record-history__who')).toContainText('恶魔娘');
     await expect(demonItem.locator('.record-history__who')).toContainText('广东话');
-    await expect(demonItem.locator('.record-history__tag')).toContainText('已存入数据库 · 火力全开');
+    await expect(demonItem.locator('.record-history__tag')).toContainText('已保存 · 火力全开');
     await expect(page.locator('.record-history__item')).toHaveCount(2);
+    await expectNoDbUi(page);
 
     const rows = await readDbRecords(page);
     expect(rows).toHaveLength(2);
@@ -382,7 +405,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expectNoMailUi(page);
   });
 
-  test('记录页：记录持久化在 IndexedDB，并可导出文件、删除与清空', async ({ page }) => {
+  test('记录页：记录刷新后仍保留，并可导出文件、删除与清空', async ({ page }) => {
     await page.goto('/');
     await page.locator('.entry-choice--record').click();
     const history = page.locator('.record-history');
@@ -391,21 +414,22 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
 
     await page.locator('.record-card--angel .record-write-btn').click();
     let sheet = page.locator('.record-sheet');
-    await expect(sheet.locator('.record-db-pill')).toContainText('存入数据库');
-    await sheet.locator('#record-input').fill('写进数据库的方言记录');
+    await expect(sheet.locator('.record-db-pill')).toHaveCount(0);
+    await expectNoDbUi(page);
+    await sheet.locator('#record-input').fill('写进本机的方言记录');
     await sheet.locator('.record-form .record-primary').click();
     await expect(sheet.locator('.record-saved')).toBeVisible();
     await sheet.locator('.record-sent__actions .record-primary').click();
-    await expect(page.locator('.record-history__item')).toContainText('写进数据库的方言记录');
+    await expect(page.locator('.record-history__item')).toContainText('写进本机的方言记录');
 
-    // 刷新页面后重新从数据库读取，记录仍然存在
+    // 刷新页面后重新读取，记录仍然存在
     await page.reload();
     await page.locator('.entry-choice--record').click();
     await expect(history).toHaveAttribute('data-db-state', 'ready');
-    await expect(page.locator('.record-history__item')).toContainText('写进数据库的方言记录');
+    await expect(page.locator('.record-history__item')).toContainText('写进本机的方言记录');
     const rows = await readDbRecords(page);
     expect(rows).toHaveLength(1);
-    expect(rows[0].content).toBe('写进数据库的方言记录');
+    expect(rows[0].content).toBe('写进本机的方言记录');
 
     // 导出文件
     const [download] = await Promise.all([
@@ -418,7 +442,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     expect(exported.database).toBe('peachy-tv-db');
     expect(exported.table).toBe('records');
     expect(exported.total).toBe(1);
-    expect(exported.records[0].content).toBe('写进数据库的方言记录');
+    expect(exported.records[0].content).toBe('写进本机的方言记录');
     expect(exported.records[0]).not.toHaveProperty('emailTo');
     expect(exported.records[0]).not.toHaveProperty('emailStatus');
 
@@ -439,7 +463,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(page.locator('.record-history__item')).toHaveCount(1);
     await expect.poll(async () => (await readDbRecords(page)).length).toBe(1);
     page.once('dialog', (dialog) => dialog.accept());
-    await page.locator('[aria-label="清空数据库记录"]').click();
+    await page.locator('[aria-label="清空方言记录"]').click();
     await expect(page.locator('.record-history__item')).toHaveCount(0);
     await expect(page.locator('.record-history__empty')).toBeVisible();
     expect(await readDbRecords(page)).toHaveLength(0);
@@ -537,10 +561,12 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await page.locator('.entry-choice--record').click();
     await page.locator('.record-card--angel .record-write-btn').click();
     const sheet = page.locator('.record-sheet');
-    await expect(sheet.locator('.dialect-chip')).toHaveCount(11);
+    await expect(sheet.locator('.dialect-current')).toContainText('四川话');
 
-    // 四川话 / 重庆话语料阅读：切换方言后句子不同，且可以点「朗读」
-    await sheet.locator('.dialect-chip', { hasText: '重庆话' }).click();
+    // 四川话 / 重庆话语料阅读：右箭头切到重庆话后句子不同，且可以点「朗读」
+    await sheet.locator('.dialect-arrow--next').click();
+    await expect(sheet.locator('.dialect-current')).toContainText('重庆话');
+    await expect(sheet.locator('.dialect-current')).toHaveAttribute('data-dialect-id', 'chongqing');
     const chongqingLine = await sheet.locator('#record-input').inputValue();
     expect(chongqingLine.length).toBeGreaterThan(4);
     await sheet.locator('.record-speak').click();

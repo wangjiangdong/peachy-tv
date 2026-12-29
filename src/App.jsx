@@ -588,9 +588,11 @@ export default function App() {
           startAt={player.startAt}
           autoplayNext={settings.autoplay}
           isFavorite={Boolean(favorites[playerShow.id])}
+          allShows={allShows}
           onClose={handleClosePlayer}
           onSaveProgress={handleSaveProgress}
           onToggleFavorite={handleToggleFavorite}
+          onPlayShow={handlePlayShow}
         />
       ) : null}
 
