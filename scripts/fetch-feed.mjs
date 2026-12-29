@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseCmsPayload } from '../src/lib/sources.js';
+import { parseCmsPayload, isYaohudDramaItem, parseYaohudYingshiDetail } from '../src/lib/sources.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUTPUT_DIR = path.join(ROOT, 'public', 'live-feed');
@@ -94,6 +94,154 @@ const BLOCKED_MOOD_RE = /真人秀|脱口秀|综艺|晚会|演唱会|电子游�
 
 const REGION_LABELS = { kr: '韩剧', cn: '国产剧', jp: '日剧' };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// 妖狐影视搜索接口（/api/v5/yingshi）：按关键词搜索资源站列表，再取详情里的 m3u8 选集
+const YAOHUD_YINGSHI = {
+  id: 'yhys',
+  name: '妖狐影视',
+  api: 'https://api.yaohud.cn/api/v5/yingshi',
+  key: process.env.YAOHUD_API_KEY || 'uRedDLPCaHqLgMYazRe',
+  sites: [1, 3, 4],
+  queries: [
+    '爱情',
+    '家庭',
+    '悬疑',
+    '犯罪',
+    '喜剧',
+    '奇幻',
+    '青春',
+    '都市',
+    '古装',
+    '武侠',
+    '韩剧',
+    '日剧',
+    '医疗',
+    '职场',
+    '年代',
+    '谍战',
+    '甜宠',
+    '治愈',
+    '校园',
+    '刑侦',
+  ],
+  maxDetails: 36,
+};
+
+function buildYingshiUrl(params) {
+  const url = new URL(YAOHUD_YINGSHI.api);
+  url.searchParams.set('key', YAOHUD_YINGSHI.key);
+  Object.entries(params).forEach(([key, value]) => {
+    if (value === undefined || value === null || value === '') return;
+    url.searchParams.set(key, String(value));
+  });
+  return url.toString();
+}
+
+async function fetchYingshiJson(params, timeoutMs = 12000) {
+  const response = await fetch(buildYingshiUrl(params), {
+    headers: { Accept: 'application/json, text/plain, */*', 'User-Agent': 'Mozilla/5.0 (peachy-tv feed builder)' },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const payload = await response.json();
+  if (!payload || (payload.code !== 200 && payload.code !== 404)) {
+    throw new Error(payload?.msg || '接口返回异常');
+  }
+  return payload;
+}
+
+async function collectFromYaohudYingshi() {
+  const source = { id: YAOHUD_YINGSHI.id, name: YAOHUD_YINGSHI.name, url: YAOHUD_YINGSHI.api };
+  const candidateMap = new Map();
+  const perSite = new Map();
+
+  // 源 4（无界视频）忽略关键词、固定返回最新列表，只请求一次；源 1 / 3 按关键词搜索
+  const tasks = [];
+  YAOHUD_YINGSHI.sites.forEach((site) => {
+    const queries = site === 4 ? [YAOHUD_YINGSHI.queries[0]] : YAOHUD_YINGSHI.queries;
+    queries.forEach((query) => tasks.push({ site, query }));
+  });
+
+  await runPool(
+    tasks,
+    async ({ site, query }) => {
+      try {
+        const payload = await fetchYingshiJson({ msg: query, source: site }, 10000);
+        // 控制请求节奏，避免触发接口频率限制
+        await sleep(320);
+        const list = Array.isArray(payload?.data?.list) ? payload.data.list : [];
+        let kept = 0;
+        for (const item of list) {
+          if (!isYaohudDramaItem(item)) continue;
+          const n = Math.floor(Number(item.n));
+          if (!Number.isFinite(n) || n <= 0) continue;
+          const titleKey = normalizeTitle(item.name);
+          if (!titleKey) continue;
+          const key = `${site}:${titleKey}`;
+          if (candidateMap.has(key)) continue;
+          const countForSite = perSite.get(site) || 0;
+          if (countForSite >= 18) break;
+          candidateMap.set(key, { site, query, item, titleKey });
+          perSite.set(site, countForSite + 1);
+          kept += 1;
+        }
+        if (kept > 0) {
+          console.log(`[fetch-feed] ${YAOHUD_YINGSHI.name} 站点${site}「${query}」入选 ${kept} 条候选`);
+        }
+      } catch (error) {
+        console.warn(
+          `[fetch-feed] ${YAOHUD_YINGSHI.name} 站点${site}「${query}」搜索失败：${error?.name || error?.message || error}`,
+        );
+      }
+    },
+    2,
+  );
+
+  const candidates = Array.from(candidateMap.values()).slice(0, YAOHUD_YINGSHI.maxDetails);
+  const out = { kr: [], cn: [], jp: [], other: [] };
+  let detailCount = 0;
+
+  await runPool(
+    candidates,
+    async ({ site, query, item }) => {
+      try {
+        let payload = await fetchYingshiJson({ msg: query, source: site, n: item.n }, 12000);
+        let detail = payload?.data;
+        if (payload?.code !== 200 || !detail || !Array.isArray(detail.episodes) || detail.episodes.length === 0) {
+          // 详情序号与列表关键词不一致时，改用条目标题搜索第一条详情
+          payload = await fetchYingshiJson({ msg: item.name, source: site, n: 1 }, 12000);
+          detail = payload?.data;
+        }
+        await sleep(180);
+        if (payload?.code !== 200 || !detail) return;
+        const title = String(detail.name ?? '').trim();
+        if (!title || normalizeTitle(title) !== normalizeTitle(item.name)) return;
+        const show = parseYaohudYingshiDetail(detail, source);
+        if (!show) return;
+        const slim = slimShow(show);
+        if (!slim) return;
+        const bucket = ['kr', 'cn', 'jp'].includes(slim.region) ? slim.region : 'other';
+        out[bucket].push(slim);
+        detailCount += 1;
+      } catch (error) {
+        console.warn(
+          `[fetch-feed] ${YAOHUD_YINGSHI.name} 详情获取失败（站点${site} ${item.name}）：${error?.name || error?.message || error}`,
+        );
+      }
+    },
+    4,
+  );
+
+  console.log(
+    `[fetch-feed] ${YAOHUD_YINGSHI.name} 候选 ${candidates.length} 条，成功解析详情 ${detailCount} 条（韩剧 ${out.kr.length} / 国产剧 ${out.cn.length} / 日剧 ${out.jp.length} / 其他 ${out.other.length}）`,
+  );
+  return {
+    id: YAOHUD_YINGSHI.id,
+    name: YAOHUD_YINGSHI.name,
+    base: YAOHUD_YINGSHI.api,
+    out,
+  };
+}
 
 function expandUrls(def) {
   const urls = [];
@@ -545,6 +693,14 @@ async function collectFromSource(def, probed) {
 }
 
 async function main() {
+  if (process.argv.includes('--yingshi-only')) {
+    const result = await collectFromYaohudYingshi();
+    const summary = Object.fromEntries(
+      Object.entries(result.out).map(([key, list]) => [key, list.map((show) => `${show.title}（${show.sourceName}·${show.episodes.length}集）`)]),
+    );
+    console.log('[fetch-feed] 仅采集妖狐影视：', JSON.stringify(summary, null, 1).slice(0, 4000));
+    return;
+  }
   const existing = fs.existsSync(OUTPUT_FILE) ? fs.readFileSync(OUTPUT_FILE, 'utf8') : '';
   const baseDefinitions = SOURCE_DEFINITIONS.filter((def) => !EXCLUDED_SOURCE_NAMES.has(def.name));
   const zySites = await fetchZyConfig();
@@ -582,6 +738,18 @@ async function main() {
     (entry) => collectFromSource(entry.def, entry.result),
     Math.min(8, selected.length),
   );
+
+  // 追加妖狐影视接口（/api/v5/yingshi）的电视剧内容
+  try {
+    const yingshiResult = await collectFromYaohudYingshi();
+    if (yingshiResult && Object.values(yingshiResult.out).some((list) => list.length > 0)) {
+      collected.push(yingshiResult);
+    } else {
+      console.warn('[fetch-feed] 妖狐影视接口本次没有返回可用的电视剧');
+    }
+  } catch (error) {
+    console.warn(`[fetch-feed] 妖狐影视接口采集失败：${error?.message || error}`);
+  }
 
   const regions = { kr: [], cn: [], jp: [] };
   const regionTitleSets = { kr: new Set(), cn: new Set(), jp: new Set() };

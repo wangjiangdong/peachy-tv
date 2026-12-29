@@ -17,6 +17,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import ZwlLogo from '../ZwlLogo';
+import AcgImage from '../AcgImage';
 import AnimeGirl from './AnimeGirl';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import { STORAGE_KEYS } from '../../lib/theme';
@@ -36,7 +37,10 @@ import {
   getGenre,
   getMusicTag,
   isFavoriteTrack,
+  loadMusicSnapshot,
   mergeRecentlyPlayed,
+  pickRecommendTagIds,
+  pickSnapshotRecommendations,
   resolveTrackPlayUrl,
   toggleFavoriteTrack,
 } from '../../lib/music';
@@ -282,9 +286,16 @@ export default function MusicPlayer({ onBack }) {
     tags: [],
     basedOn: '',
     error: '',
+    fromSnapshot: false,
   });
   const [recNonce, setRecNonce] = useState(0);
-  const [top, setTop] = useState({ status: 'loading', tracks: [], sources: { kg: false, tidal: false }, error: '' });
+  const [top, setTop] = useState({
+    status: 'loading',
+    tracks: [],
+    sources: { kg: false, tidal: false },
+    error: '',
+    fromSnapshot: false,
+  });
   const [topNonce, setTopNonce] = useState(0);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -367,22 +378,34 @@ export default function MusicPlayer({ onBack }) {
     [stopAudio, stopSynth],
   );
 
-  // 加载 TOP 热歌榜（酷狗 + Tidal 合并排行）
+  // 加载 TOP 热歌榜（酷狗 + Tidal 合并排行；接口不可用时回退每周自动刷新的快照）
   useEffect(() => {
     let cancelled = false;
     setTop((prev) => ({ ...prev, status: 'loading', error: '' }));
     fetchHotChart()
       .then((result) => {
         if (cancelled) return;
-        setTop({ status: 'ready', tracks: result.tracks, sources: result.sources, error: '' });
+        setTop({ status: 'ready', tracks: result.tracks, sources: result.sources, error: '', fromSnapshot: false });
       })
-      .catch((error) => {
+      .catch(async (error) => {
+        const snapshot = await loadMusicSnapshot().catch(() => null);
         if (cancelled) return;
+        if (snapshot?.hotChart?.length) {
+          setTop({
+            status: 'ready',
+            tracks: snapshot.hotChart,
+            sources: snapshot.hotChartSources,
+            error: '',
+            fromSnapshot: true,
+          });
+          return;
+        }
         setTop({
           status: 'error',
           tracks: [],
           sources: { kg: false, tidal: false },
           error: friendlyMusicError(error, '热门榜单暂时没有连上，稍后再试试～'),
+          fromSnapshot: false,
         });
       });
     return () => {
@@ -390,7 +413,7 @@ export default function MusicPlayer({ onBack }) {
     };
   }, [topNonce]);
 
-  // 根据近期听过的歌曲标签推送相似音乐
+  // 根据近期听过的歌曲标签推送相似音乐（接口不可用时从每周快照的标签歌曲池挑选）
   useEffect(() => {
     let cancelled = false;
     const timer = setTimeout(() => {
@@ -408,14 +431,31 @@ export default function MusicPlayer({ onBack }) {
             tags: result.tags,
             basedOn: result.basedOn,
             error: '',
+            fromSnapshot: false,
           });
         })
-        .catch((error) => {
+        .catch(async (error) => {
+          const snapshot = await loadMusicSnapshot().catch(() => null);
           if (cancelled) return;
+          const fallback = snapshot
+            ? pickSnapshotRecommendations(snapshot, historyRef.current, recNonce)
+            : null;
+          if (fallback?.tracks?.length) {
+            setRecommend({
+              status: 'ready',
+              tracks: fallback.tracks,
+              tags: fallback.tags,
+              basedOn: fallback.basedOn,
+              error: '',
+              fromSnapshot: true,
+            });
+            return;
+          }
           setRecommend((prev) => ({
             ...prev,
             status: 'error',
             error: friendlyMusicError(error, '推荐暂时走丢了，稍后再试试～'),
+            fromSnapshot: false,
           }));
         });
     }, 80);
@@ -806,7 +846,10 @@ export default function MusicPlayer({ onBack }) {
               <li><Heart size={12} aria-hidden="true" /> 心动收藏</li>
             </ul>
           </div>
-          <AnimeGirl className="music-hero__art" />
+          <AcgImage
+            className="music-hero__art music-hero__photo"
+            fallback={<AnimeGirl className="music-hero__art" />}
+          />
           <span className="music-petal music-petal--1" aria-hidden="true" />
           <span className="music-petal music-petal--2" aria-hidden="true" />
           <span className="music-petal music-petal--3" aria-hidden="true" />
@@ -1097,6 +1140,7 @@ export default function MusicPlayer({ onBack }) {
                           .map((id) => `#${getMusicTag(id)?.label || id}`)
                           .join(' ')}`
                       : ''}
+                    {recommend.fromSnapshot ? ' · 每周快照' : ''}
                   </p>
                   <p className="music-panel__hint">
                     {history.length
@@ -1168,6 +1212,7 @@ export default function MusicPlayer({ onBack }) {
                   <h3><Trophy size={16} aria-hidden="true" /> TOP 热歌榜</h3>
                   <p className="music-panel__sub">
                     {topSources.length ? `聚合 ${topSources.join(' × ')} 热门音乐排行` : '根据接口热门音乐排行'}
+                    {top.fromSnapshot ? ' · 每周自动更新快照' : ''}
                   </p>
                 </div>
                 <button

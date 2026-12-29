@@ -16,6 +16,7 @@ test.describe('ZWL 移动端冒烟测试', () => {
   // 这组用例验证离线兜底的演示片库：拦截默认片源快照，强制回退到本地示例视频
   test.beforeEach(async ({ page }) => {
     await page.route('**/live-feed/feed.json', (route) => route.abort());
+    await page.route('**/api.yaohud.cn/**', (route) => route.abort());
   });
 
   test('首页：底部分区、三地区标签与下滑自动加载', async ({ page }) => {
@@ -280,6 +281,9 @@ test.describe('ZWL 移动端冒烟测试', () => {
 });
 
 test.describe('ZWL 默认片源（多源电视剧聚合）', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api.yaohud.cn/**', (route) => route.abort());
+  });
   const SOURCE_NAMES = LIVE_FEED.sources.map((source) => source.name);
   const SOURCE_PATTERN = new RegExp(SOURCE_NAMES.join('|'));
 

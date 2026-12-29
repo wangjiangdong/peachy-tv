@@ -42,6 +42,10 @@ export const QUICK_SEARCHES = ['二次元', '甜歌', '古风', '周杰伦', '�
 // ---------- 妖狐音乐接口 ----------
 
 export const YAOHUD_API_KEY = 'uRedDLPCaHqLgMYazRe';
+const MUSIC_BASE_URL = import.meta.env?.BASE_URL || '/';
+// 每周由 GitHub Actions 从妖狐接口自动刷新的音乐快照（接口不可用时兜底）
+export const MUSIC_FEED_FILE = `${MUSIC_BASE_URL}live-music/music.json`;
+export const MUSIC_SNAPSHOT_TTL = 7 * 24 * 60 * 60 * 1000;
 export const YAOHUD_ENDPOINTS = {
   kg: 'https://api.yaohud.cn/api/music/kg',
   tidal: 'https://api.yaohud.cn/api/music/tidal',
@@ -230,8 +234,7 @@ export async function yaohudRequest(source, params = {}, options = {}) {
   return enqueueMusicRequest(async () => {
     let lastError = null;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-      const url = new URL(baseUrl);
-      if (attempt > 0) url.searchParams.set('_t', String(Date.now()));
+      // 接口会拒绝未配置的额外参数（如 _t），重试时不追加查询参数，改用 no-store 绕开缓存
       let signal;
       try {
         signal =
@@ -243,9 +246,10 @@ export async function yaohudRequest(source, params = {}, options = {}) {
       }
       let response;
       try {
-        response = await fetchImpl(url.toString(), {
+        response = await fetchImpl(baseUrl, {
           method: 'GET',
           headers: { Accept: 'application/json' },
+          cache: 'no-store',
           signal,
         });
       } catch (error) {
@@ -259,8 +263,9 @@ export async function yaohudRequest(source, params = {}, options = {}) {
       if (!response || !response.ok) {
         const status = response?.status ?? '网络错误';
         lastError = new Error(`音乐接口请求失败（HTTP ${status}）`);
-        if ((!response || Number(status) >= 500) && attempt < maxAttempts - 1) {
-          await delay(450 + attempt * 350);
+        const retryable = !response || Number(status) >= 500 || Number(status) === 429;
+        if (retryable && attempt < maxAttempts - 1) {
+          await delay(500 + attempt * 450);
           continue;
         }
         throw lastError;
@@ -395,6 +400,153 @@ export async function fetchRecommendations({ history = [], refresh = 0, options 
   }
   return {
     tracks: tracks.slice(0, 12),
+    tags: tagIds,
+    basedOn: Array.isArray(history) && history[0] ? history[0].title || '' : '',
+  };
+}
+
+function cleanSnapshotTrack(value) {
+  if (!value || typeof value !== 'object') return null;
+  const title = String(value.title ?? '').trim();
+  if (!title) return null;
+  const artist = String(value.artist ?? '未知歌手').trim() || '未知歌手';
+  const album = String(value.album ?? '').trim();
+  const source = value.source === 'tidal' ? 'tidal' : 'kg';
+  const rawTags = Array.isArray(value.tags) ? value.tags.filter((id) => MUSIC_TAGS[id]) : [];
+  const tags = rawTags.length ? rawTags : deriveMusicTags({ title, artist, album });
+  const track = {
+    id: String(value.id || `${source}:${normalizeKey(title)}|${normalizeKey(artist)}`),
+    source,
+    query: String(value.query || `${title} ${artist}`.trim()),
+    index: Number(value.index) > 0 ? Math.floor(Number(value.index)) : 0,
+    title,
+    artist,
+    album,
+    artwork: toHttpsUrl(value.artwork),
+    artworkAlt: toHttpsUrl(value.artworkAlt),
+    tags,
+    genreId: MUSIC_GENRES[value.genreId] ? value.genreId : genreFromTags(tags),
+    duration: Number(value.duration) > 0 ? Number(value.duration) : 0,
+  };
+  if (Number(value.rank) > 0) track.rank = Math.floor(Number(value.rank));
+  if (value.reasonTag && MUSIC_TAGS[value.reasonTag]) track.reasonTag = value.reasonTag;
+  return track;
+}
+
+/**
+ * 清洗每周音乐快照（热歌榜 + 各标签歌曲池）
+ */
+export function normalizeMusicSnapshot(payload) {
+  if (!payload || typeof payload !== 'object') throw new Error('音乐快照格式不正确');
+  const rawHot = Array.isArray(payload.hotChart)
+    ? payload.hotChart
+    : Array.isArray(payload.hotChart?.tracks)
+      ? payload.hotChart.tracks
+      : [];
+  const seenHot = new Set();
+  const hotChart = [];
+  rawHot.forEach((raw) => {
+    const track = cleanSnapshotTrack(raw);
+    if (!track || seenHot.has(track.id) || hotChart.length >= 24) return;
+    seenHot.add(track.id);
+    hotChart.push({ ...track, rank: hotChart.length + 1 });
+  });
+  const tagPools = {};
+  const rawPools = payload.tagPools && typeof payload.tagPools === 'object' ? payload.tagPools : {};
+  Object.keys(MUSIC_TAGS).forEach((tagId) => {
+    if (!Array.isArray(rawPools[tagId])) return;
+    const pool = [];
+    const seen = new Set();
+    rawPools[tagId].forEach((raw) => {
+      const track = cleanSnapshotTrack(raw);
+      if (!track || seen.has(track.id) || pool.length >= 12) return;
+      seen.add(track.id);
+      pool.push({ ...track, reasonTag: tagId });
+    });
+    if (pool.length) tagPools[tagId] = pool;
+  });
+  if (!hotChart.length && Object.keys(tagPools).length === 0) {
+    throw new Error('音乐快照为空');
+  }
+  return {
+    updatedAt: typeof payload.updatedAt === 'string' ? payload.updatedAt : '',
+    hotChart,
+    hotChartSources: {
+      kg: Boolean(payload.hotChartSources?.kg ?? hotChart.some((track) => track.source === 'kg')),
+      tidal: Boolean(payload.hotChartSources?.tidal ?? hotChart.some((track) => track.source === 'tidal')),
+    },
+    tagPools,
+  };
+}
+
+let musicSnapshotPromise = null;
+
+/**
+ * 加载每周音乐快照（同一次会话内只请求一次，失败后可重试）
+ */
+export async function loadMusicSnapshot({
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 8000,
+  force = false,
+} = {}) {
+  if (!force && musicSnapshotPromise) return musicSnapshotPromise;
+  const task = (async () => {
+    if (typeof fetchImpl !== 'function') throw new Error('当前环境不支持网络请求');
+    let response;
+    try {
+      const signal =
+        typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+          ? AbortSignal.timeout(timeoutMs)
+          : undefined;
+      response = await fetchImpl(MUSIC_FEED_FILE, {
+        headers: { Accept: 'application/json' },
+        signal,
+      });
+    } catch {
+      throw new Error('音乐快照读取失败');
+    }
+    if (!response || !response.ok) {
+      throw new Error(`音乐快照请求失败（HTTP ${response?.status ?? '网络错误'}）`);
+    }
+    let payload;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new Error('音乐快照格式不正确');
+    }
+    return normalizeMusicSnapshot(payload);
+  })();
+  musicSnapshotPromise = task;
+  task.catch(() => {
+    if (musicSnapshotPromise === task) musicSnapshotPromise = null;
+  });
+  return task;
+}
+
+/**
+ * 接口不可用时，从每周快照里按历史标签挑选推荐歌曲
+ */
+export function pickSnapshotRecommendations(snapshot, history = [], refresh = 0) {
+  const pools = snapshot?.tagPools && typeof snapshot.tagPools === 'object' ? snapshot.tagPools : {};
+  const wanted = pickRecommendTagIds(history, refresh, 2);
+  let tagIds = wanted.filter((id) => Array.isArray(pools[id]) && pools[id].length > 0);
+  if (!tagIds.length) {
+    tagIds = Object.keys(pools).slice(0, 2);
+  }
+  const seen = new Set((Array.isArray(history) ? history : []).map((track) => track?.id).filter(Boolean));
+  const tracks = [];
+  const max = Math.max(0, ...tagIds.map((id) => pools[id]?.length || 0));
+  for (let i = 0; i < max && tracks.length < 12; i += 1) {
+    for (const tagId of tagIds) {
+      const track = pools[tagId]?.[i];
+      if (!track || seen.has(track.id)) continue;
+      seen.add(track.id);
+      tracks.push({ ...track, reasonTag: tagId });
+      if (tracks.length >= 12) break;
+    }
+  }
+  return {
+    tracks,
     tags: tagIds,
     basedOn: Array.isArray(history) && history[0] ? history[0].title || '' : '',
   };

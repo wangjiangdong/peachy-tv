@@ -346,6 +346,98 @@ export function parseSourcePayload(payload, source) {
     : { kind: 'json', items: parseJsonFeed(payload, source) };
 }
 
+// ---------- 妖狐影视搜索接口（/api/v5/yingshi） ----------
+
+export const YAOHUD_YINGSHI_API = 'https://api.yaohud.cn/api/v5/yingshi';
+
+const YINGSHI_DRAMA_TYPE_RE =
+  /韩剧|韩国剧|日剧|日本剧|国产剧|大陆剧|内地剧|港台剧|香港剧|台湾剧|欧美剧|美剧|美国剧|英国剧|泰国剧|泰剧|海外剧|新加坡剧|越南剧|印度剧/;
+
+const YINGSHI_EXCLUDED_RE =
+  /综艺|动漫|动画|漫画|伦理|倫理|福利|写真|情色|色情|擦边|体育|篮球|足球|赛事|短剧|漫剧|爽剧|微短剧|纪录|记录|音乐|演唱会|颁奖|晚会|游戏|直播|脱口秀|真人秀|发布会|解说|电影|伦理片|福利片|nba|cba/i;
+
+/**
+ * 判断妖狐影视列表条目是否为电视剧（过滤综艺、动漫、电影、体育、成人等内容）
+ */
+export function isYaohudDramaItem(item) {
+  if (!item || typeof item !== 'object') return false;
+  const title = cleanText(item.name);
+  if (!title) return false;
+  const type = cleanText(item.type);
+  if (YINGSHI_EXCLUDED_RE.test(`${type} ${title}`)) return false;
+  return YINGSHI_DRAMA_TYPE_RE.test(type);
+}
+
+/**
+ * 解析妖狐影视搜索列表（data.list）
+ */
+export function parseYaohudYingshiList(payload) {
+  const data = payload && typeof payload === 'object' ? payload.data : null;
+  const list = Array.isArray(data?.list) ? data.list : Array.isArray(payload?.list) ? payload.list : [];
+  return list
+    .map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const n = Math.floor(Number(item.n));
+      const title = cleanText(item.name);
+      if (!title || !Number.isFinite(n) || n <= 0) return null;
+      return {
+        n,
+        id: item.id != null ? String(item.id) : '',
+        name: title,
+        type: cleanText(item.type),
+        area: cleanText(item.area),
+        year: cleanText(item.year),
+        remarks: cleanText(item.remarks),
+        pic: isValidHttpUrl(item.pic) ? item.pic : '',
+      };
+    })
+    .filter(Boolean);
+}
+
+/**
+ * 解析妖狐影视详情（built-in m3u8 episodes）为应用内剧集结构
+ */
+export function parseYaohudYingshiDetail(detail, source = {}) {
+  if (!detail || typeof detail !== 'object') return null;
+  const title = cleanText(detail.name);
+  if (!title) return null;
+  const base = source.url || YAOHUD_YINGSHI_API;
+  const episodes = [];
+  (Array.isArray(detail.episodes) ? detail.episodes : []).slice(0, 200).forEach((episode, index) => {
+    const rawUrl = episode?.url || episode?.m3u8url || episode?.play_url || episode?.src || '';
+    const url = sanitizePlayUrl(rawUrl, base);
+    if (!url || !/\.m3u8(\?|#|$)/i.test(url)) return;
+    episodes.push({
+      name: cleanText(episode?.title ?? episode?.name) || `第${index + 1}集`,
+      url,
+    });
+  });
+  if (episodes.length === 0) return null;
+  const area = cleanText(detail.area);
+  const typeName = cleanText(detail.type);
+  const className = cleanText(detail.class);
+  const rating = Number(detail.douban_score ?? detail.score ?? 0);
+  const moods = [className, typeName, area].filter(Boolean).slice(0, 3);
+  return createExternalShow({
+    source: {
+      id: source.id || 'yhys',
+      name: source.name || '妖狐影视',
+      url: base,
+    },
+    rawId: detail.id,
+    title,
+    subtitle: cleanText(detail.subtitle) || source.name || 'YAOHUD',
+    tagsText: `${typeName} ${className} ${area}`,
+    regionHint: `${area} ${typeName}`,
+    year: detail.year,
+    rating,
+    synopsis: detail.intro || detail.blurb || detail.content,
+    episodes,
+    poster: detail.pic,
+    moods: moods.length > 0 ? moods : undefined,
+  });
+}
+
 async function fetchJson(url, timeoutMs = 12000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

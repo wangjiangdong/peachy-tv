@@ -9,6 +9,7 @@ test.use({
 
 test.describe('ZWL 笔记本宽屏布局', () => {
   async function openVideo(page) {
+    await page.route('**/api.yaohud.cn/**', (route) => route.abort());
     await page.goto('/');
     await page.locator('.entry-choice--video').click();
   }

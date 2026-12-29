@@ -90,6 +90,36 @@ async function expectNoDbUi(page) {
   await expect(page.locator('.record-db-chip, .record-db-pill, .record-sent__db')).toHaveCount(0);
 }
 
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+async function mockAcgImage(page, imageUrl = 'https://img.test/acg-figure.png') {
+  const calls = [];
+  await page.route('**/api.yaohud.cn/api/acg/**', async (route) => {
+    const url = new URL(route.request().url());
+    calls.push({ key: url.searchParams.get('key') || '', t: url.searchParams.get('t') || '' });
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        code: 200,
+        msg: '请求成功',
+        data: {
+          base_api_url: 'https://img.test/acg-random.php',
+          image_url: imageUrl,
+          expire_seconds: 180,
+        },
+      }),
+    });
+  });
+  await page.route('**/img.test/acg-figure.png', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/png', body: TINY_PNG }),
+  );
+  return calls;
+}
+
 async function mockYaohudMusic(page, wav) {
   const calls = [];
   const catalog = {
@@ -224,6 +254,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
   test('音乐播放器：二次元界面、标签推荐、TOP 热歌榜、收藏、搜索与播放', async ({ page }) => {
     const wav = makeWav(20);
     const calls = await mockYaohudMusic(page, wav);
+    const acgCalls = await mockAcgImage(page);
     await page.goto('/');
     await page.locator('.entry-choice--game').click();
 
@@ -232,6 +263,13 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(card).toHaveAttribute('data-status', 'idle');
     await expect(page.locator('.music-hero')).toContainText('次元音乐盒');
     await expect(page.locator('.music-hero__art')).toBeVisible();
+    // 二次元照片形象来自 acg/adaptive 接口
+    const heroPhoto = page.locator('img.music-hero__photo');
+    await expect(heroPhoto).toBeVisible();
+    await expect(heroPhoto).toHaveAttribute('src', 'https://img.test/acg-figure.png');
+    await expect.poll(() => heroPhoto.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
+    await expect.poll(() => acgCalls.length).toBeGreaterThan(0);
+    expect(acgCalls.every((call) => call.key === 'uRedDLPCaHqLgMYazRe')).toBe(true);
     await expect(page.locator('.music-hero__pills')).toContainText('标签推荐');
     await expect(page.locator('.music-hero__pills')).toContainText('TOP 热歌榜');
     await expect(page.locator('.music-hero__pills')).toContainText('心动收藏');
@@ -341,7 +379,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     expect(calls.every((call) => call.key === 'uRedDLPCaHqLgMYazRe')).toBe(true);
   });
 
-  test('音乐播放器：接口不可用时本地旋律兜底、收藏持久化与音量记忆', async ({ page }) => {
+  test('音乐播放器：接口不可用时回退每周快照与本地旋律、收藏持久化与音量记忆', async ({ page }) => {
     await page.route('**/api.yaohud.cn/**', (route) => route.abort());
     await page.goto('/');
     await page.locator('.entry-choice--game').click();
@@ -350,19 +388,33 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(card).toBeVisible();
     await expect(card).toHaveAttribute('data-status', 'idle');
     await expect(page.locator('.music-hero')).toBeVisible();
-    await expect(page.locator('[data-testid="music-panel-recommend"]')).toContainText('音乐接口网络连接失败');
+    // 接口不可用时，推荐与 TOP 榜单回退到每周自动刷新的音乐快照
+    const recPanel = page.locator('[data-testid="music-panel-recommend"]');
+    await expect(recPanel.locator('.music-panel__sub')).toContainText('每周快照');
+    await expect(recPanel.locator('[data-testid="music-song"]')).not.toHaveCount(0);
+    const firstSongTitle = (
+      await recPanel
+        .locator('[data-testid="music-song"] .music-song__text strong')
+        .first()
+        .innerText()
+    ).trim();
+    expect(firstSongTitle.length).toBeGreaterThan(0);
+
     await page.locator('.music-tab[data-tab="top"]').click();
-    await expect(page.locator('[data-testid="music-panel-top"]')).toContainText('音乐接口网络连接失败');
+    const topPanel = page.locator('[data-testid="music-panel-top"]');
+    await expect(topPanel.locator('.music-panel__sub')).toContainText('酷狗 × Tidal');
+    await expect(topPanel.locator('.music-panel__sub')).toContainText('每周自动更新快照');
+    await expect(topPanel.locator('[data-testid="music-song"]')).not.toHaveCount(0);
     await page.locator('.music-tab[data-tab="recommend"]').click();
 
-    // 网络不可用时自动切换成本地旋律
+    // 快照歌曲的真实播放地址仍需要接口，网络不可用时自动切换成本地旋律
     await page.locator('[data-testid="music-play"]').click();
     await expect(card).toHaveAttribute('data-status', 'playing');
     await expect(card).toHaveAttribute('data-source', 'local');
     await expect(page.locator('.mp-source')).toContainText('本地旋律');
     await expect(page.locator('.mp-message')).toContainText('本地旋律');
     await expect(page.locator('.mp-cover__disc')).toHaveClass(/is-spinning/);
-    await expect(page.locator('[data-testid="music-title"]')).toContainText('青花瓷');
+    await expect(page.locator('[data-testid="music-title"]')).toContainText(firstSongTitle);
     await expect(page.locator('[data-testid="music-play"]')).toHaveAttribute('aria-label', '暂停');
 
     await page.locator('[data-testid="music-play"]').click();
@@ -408,9 +460,59 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await page.locator('.music-tab[data-tab="favorites"]').click();
     const favPanel = page.locator('[data-testid="music-panel-favorites"]');
     await expect(favPanel.locator('[data-testid="music-song"]')).toHaveCount(1);
-    await expect(favPanel).toContainText('青花瓷');
+    await expect(favPanel).toContainText(firstSongTitle);
     await page.locator('.game-back').click();
     await expect(page.locator('.entry-choice')).toHaveCount(3);
+  });
+
+  test('二次元照片形象：从 acg/adaptive 获取并在用户页头像与音乐盒插画间复用缓存', async ({ page }) => {
+    const acgCalls = await mockAcgImage(page);
+    await page.route('**/api.yaohud.cn/api/music/**', (route) => route.abort());
+    await page.goto('/');
+    await page.locator('.entry-choice--video').click();
+    await page.locator('.nav-item', { hasText: '用户' }).click();
+
+    const avatar = page.locator('.profile-card__avatar img.profile-card__avatar-img');
+    await expect(avatar).toBeVisible();
+    await expect(avatar).toHaveAttribute('src', 'https://img.test/acg-figure.png');
+    await expect.poll(() => avatar.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
+    await expect.poll(() => acgCalls.length).toBeGreaterThan(0);
+    expect(acgCalls.every((call) => call.key === 'uRedDLPCaHqLgMYazRe')).toBe(true);
+
+    const cached = await page.evaluate(() =>
+      JSON.parse(localStorage.getItem('peachy.v1.acg.image') || 'null'),
+    );
+    expect(cached?.url).toBe('https://img.test/acg-figure.png');
+    expect(cached?.fetchedAt).toBeGreaterThan(0);
+
+    // 音乐盒顶部形象读取同一份缓存，不再重复请求接口
+    const profileCalls = acgCalls.length;
+    await page.locator('.profile-entry-btn').click();
+    await expect(page.locator('.entry-choice')).toHaveCount(3);
+    await page.locator('.entry-choice--game').click();
+    const heroPhoto = page.locator('img.music-hero__photo');
+    await expect(heroPhoto).toBeVisible();
+    await expect(heroPhoto).toHaveAttribute('src', 'https://img.test/acg-figure.png');
+    await expect.poll(() => heroPhoto.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
+    expect(acgCalls.length).toBe(profileCalls);
+    await expect(page.locator('.music-hero__art')).toBeVisible();
+  });
+
+  test('二次元照片形象：接口不可用时音乐盒与用户页回退本地插画', async ({ page }) => {
+    await page.route('**/api.yaohud.cn/**', (route) => route.abort());
+    await page.goto('/');
+    await page.locator('.entry-choice--game').click();
+    await expect(page.locator('.music-hero__art')).toBeVisible();
+    await expect(page.locator('.music-hero__art')).toHaveJSProperty('tagName', 'svg');
+    await expect(page.locator('img.music-hero__photo')).toHaveCount(0);
+    await page.locator('.game-back').click();
+    await expect(page.locator('.entry-choice')).toHaveCount(3);
+    await page.locator('.entry-choice--video').click();
+    await page.locator('.nav-item', { hasText: '用户' }).click();
+    await expect(page.locator('.profile-card__avatar svg')).toBeVisible();
+    await expect(page.locator('.profile-card__avatar img')).toHaveCount(0);
+    const cached = await page.evaluate(() => localStorage.getItem('peachy.v1.acg.image'));
+    expect(cached).toBeNull();
   });
 
   test('记录页：天使娘安慰、恶魔娘骂人、左右箭头按顺序切换方言、换一句、保存记录且不再有邮件功能', async ({ page }) => {

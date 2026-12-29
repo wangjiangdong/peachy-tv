@@ -1,6 +1,6 @@
 # ZWL
 
-淡粉与淡蓝配色的移动端追剧视频播放器（PWA），应用名与品牌字标为连笔手写的 **ZWL**（SVG 一笔连写 Z → W → L，用于入口页、首页、启动屏、记录页与播放器顶栏以及桌面版名称）。打开应用会先出现粉蓝渐变的圆形入口选择页（视频 / 游戏 / 记录）：视频页默认片源聚合了多个公开采集接口的**真实电视剧**（仅保留韩剧 / 国产剧 / 日剧及欧美、港台、泰国等地区剧集，不采集电影、综艺、动漫、短剧等内容），提供韩国剧 / 中国剧 / 日本剧三个剧场、分类筛选、搜索、追剧进度记忆、自定义视频播放器、主题配色与自定义数据源；视频页顶部有「返回」键可随时回主页，播放器进度条支持点击与拖动，播放失败时会自动切换备用片源直到播放成功，播放页下方展示相关题材的视频；每次刷新页面都会换一批不同的推荐剧集。游戏页是动漫二次元风格的**次元音乐盒**，接入妖狐音乐接口（酷狗 `/api/music/kg` 与 Tidal `/api/music/tidal`），分为「推荐 / TOP排行榜 / 收藏」三个分区：推荐按近期听过的歌曲标签推送相似音乐，TOP排行榜聚合两边接口的热门音乐排行，喜欢的歌点击爱心即可收藏到收藏分区，没有网络时自动切换本地旋律；记录页是**方言安慰与骂人**（搞笑吐槽），天使娘「暖心安慰」只说安慰人的话、恶魔娘「火力全开」只说骂人的话，覆盖 11 种方言（四川话、重庆话各 600 条，其余每种 200 条，共 3000 条语料；其中川渝骂人话 300 + 300 共 600 条互不重复），用左右小箭头按顺序切换方言，点击句子即可朗读，写好的内容保存在本机，可查看、导出、删除与清空。应用可部署到 GitHub Pages 供笔记本与手机同时访问。
+淡粉与淡蓝配色的移动端追剧视频播放器（PWA），应用名与品牌字标为连笔手写的 **ZWL**（SVG 一笔连写 Z → W → L，用于入口页、首页、启动屏、记录页与播放器顶栏以及桌面版名称）。打开应用会先出现粉蓝渐变的圆形入口选择页（视频 / 游戏 / 记录）：视频页默认片源聚合了多个公开采集接口与**妖狐影视接口**（`/api/v5/yingshi`）的真实电视剧（仅保留韩剧 / 国产剧 / 日剧及欧美、港台、泰国等地区剧集，不采集电影、综艺、动漫、短剧等内容），提供韩国剧 / 中国剧 / 日本剧三个剧场、分类筛选、搜索、追剧进度记忆、自定义视频播放器、主题配色与自定义数据源；视频页顶部有「返回」键可随时回主页，播放器进度条支持点击与拖动，播放失败时会自动切换备用片源直到播放成功，播放页下方展示相关题材的视频；每次刷新页面都会换一批不同的推荐剧集。游戏页是动漫二次元风格的**次元音乐盒**，接入妖狐音乐接口（酷狗 `/api/music/kg` 与 Tidal `/api/music/tidal`），分为「推荐 / TOP排行榜 / 收藏」三个分区：推荐按近期听过的歌曲标签推送相似音乐，TOP排行榜聚合两边接口的热门音乐排行，喜欢的歌点击爱心即可收藏到收藏分区，没有网络时自动切换本地旋律；影视与音乐快照由 GitHub Actions **每周自动更新**并回写仓库，桌面版也由云端打包发布到 GitHub Releases。记录页是**方言安慰与骂人**（搞笑吐槽），天使娘「暖心安慰」只说安慰人的话、恶魔娘「火力全开」只说骂人的话，覆盖 11 种方言（四川话、重庆话各 600 条，其余每种 200 条，共 3000 条语料；其中川渝骂人话 300 + 300 共 600 条互不重复），用左右小箭头按顺序切换方言，点击句子即可朗读，写好的内容保存在本机，可查看、导出、删除与清空。应用可部署到 GitHub Pages 供笔记本与手机同时访问。
 
 ## 功能一览（对照需求）
 
@@ -46,7 +46,9 @@
      - **收藏**：点击歌曲右侧爱心即可收藏 / 取消收藏，收藏的歌曲保存在收藏分区并可随时点播，空状态有引导提示。
    - **妖狐音乐接口**：曲库、搜索、热门榜单与播放地址均来自 `https://api.yaohud.cn/api/music/kg`（酷狗）与 `https://api.yaohud.cn/api/music/tidal`（Tidal），请求携带 `key` 与 `msg` 参数。搜索歌曲 / 标签 / 歌手时优先酷狗、无结果或失败时回退 Tidal；播放时按来源与序号取单曲详情里的真实播放链接，失败时以「歌名 + 歌手」搜索兜底并自动在酷狗与 Tidal 之间换源。前端对接口请求做了全局串行队列与失败重试（防止并发被接口拦截），Tidal 封面使用官方 CDN 地址并在失败时回退妖狐代理。接口密钥内置在 `src/lib/music.js` 的 `YAOHUD_API_KEY`，若密钥失效或需要更换，替换该常量即可。
    - **播放控制与搜索**：播放 / 暂停、上一首 / 下一首、可拖动进度条、音量滑杆与一键静音；支持输入框搜索（歌名、歌手或标签）与 5 个快捷搜索标签（二次元、甜歌、古风、周杰伦、治愈），点击结果即可播放。音量、收藏与最近播放历史保存在本机 `peachy.v1.music`，刷新后自动恢复。
-   - **本地旋律兜底**：没有网络、接口不可用、播放地址失效或被浏览器拦截自动播放时，用 Web Audio 振荡器按曲风合成 96 秒本地旋律，依然可以播放 / 暂停 / 切歌 / 调音量，不会出现点了没反应的情况。
+   - **本地旋律兜底**：没有网络、接口不可用、播放地址失效或被浏览器自动播放策略拦截时，用 Web Audio 振荡器按曲风合成 96 秒本地旋律，依然可以播放 / 暂停 / 切歌 / 调音量，不会出现点了没反应的情况。
+   - **每周音乐快照**：`public/live-music/music.json` 由 `scripts/fetch-music.mjs` 从妖狐接口生成（酷狗 / Tidal 热歌榜 22 首 + 13 个标签歌曲池，共约 53 KB）。在线接口失败或网络不可用时，推荐与 TOP 排行榜自动回退到快照并标注「每周快照 / 每周自动更新快照」；快照歌曲的真实播放地址仍取不到时再切换本地旋律。
+   - **二次元照片形象**：音乐盒顶部插画与用户页头像改为通过妖狐 `https://api.yaohud.cn/api/acg/adaptive` 获取（携带 `key`），兼容 JSON（优先 `image_url`，也支持 `url / image / imgurl / pic / base_api_url ...`）、纯文本链接与 `image/*` 图片流多种返回格式；链接缓存上限 7 天（`peachy.v1.acg.image`），同时遵循接口返回的 `expire_seconds` / `expire_time`（如签名图片链接约 180 秒）提前 10 秒自动重新获取；图片地址失效时强制重取一次，接口不可用或没有返回图片时自动回退到自绘紫发猫耳少女 SVG 插画（`AnimeGirl`）与用户页花朵图标。
 10. **记录页「方言安慰与骂人」**
     - 展示两个卡通形象：天使娘（「暖心安慰」，温柔安慰人）与恶魔娘（「火力全开」，毒舌开骂），满足「天使娘为安慰人的话，恶魔娘为骂人的话」；点击形象或「让天使娘安慰我 / 让恶魔娘开骂」按钮打开输入页。
     - **11 种方言、3000 条语料（安慰 + 骂人）**：四川话、重庆话、东北话、广东话、河南话、陕西话、天津话、上海话、湖南话、北京话、山东话；每种方言的语料都分为天使娘的**安慰话**与恶魔娘的**骂人话**两部分：**四川话与重庆话各 600 条**（安慰 300 + 骂人 300），**其余每种各 200 条**（安慰 100 + 骂人 100）；**恶魔娘的骂人话中川渝话（四川话 + 重庆话）共 600 条且全部不重复**（满足至少 300 条的要求）。所有句子均为不带脏字、不针对具体个人的暖心安慰或搞笑吐槽。输入页用**左右小箭头**按固定顺序切换方言（右箭头下一个、左箭头上一个，首尾循环，非随机），当前方言名称与序号实时显示；点「换一句」重抽句子（不会连续重复同一句），也可以直接在文本框中改字，最多 600 字。
@@ -54,6 +56,9 @@
     - **不再发送邮件**：原记录页的 FormSubmit / Web3Forms 邮件发送、激活引导、`mailto:` 兜底、Web3Forms Access Key 设置等邮件相关功能已全部删除；写好的句子保存在本机浏览器中，并明确提示仅作搞笑吐槽。
     - **本地存储**：底层仍使用浏览器 IndexedDB，数据库名 `peachy-tv-db`（版本 **2**，从版本 1 自动升级并删除旧邮件索引），数据表 `records`，主键 `id`，索引 `byCreatedAt / byTarget / byDialect`。每条记录包含 `id / target / role / style / dialectId / dialect / content / createdAt / time / words / updatedAt` 字段，不再包含任何邮件字段。旧版本保存在 `localStorage`（`peachy.v1.records`）的最近记录会在首次打开时自动迁移并补全为默认方言「四川话」。
     - **方言记录管理**：页面底部「方言记录」实时读取记录，显示记录条数与每条记录的「角色 + 方言 + 风格」标签，支持导出 JSON 文件（文件名 `zwl-dialect-YYYYMMDD-HHmm.json`，内容含 `app: "ZWL · 方言记录"` 与全部结构化记录）、删除单条记录、清空全部记录（带二次确认）。页面上不再显示「数据库 / IndexedDB / 存入数据库」等字样，统一使用「方言记录 / 保存 / 已保存」等界面文案。
+11. **每周自动更新与云端产物**
+    - GitHub Actions 的 `Deploy GitHub Pages` 工作流改为**每周一 03:00（UTC，北京时间 11:00）**定时运行（同时保留 push 到 `main` 与手动触发）：构建前执行 `node scripts/fetch-feed.mjs` 与 `node scripts/fetch-music.mjs` 刷新影视 / 音乐资源；快照有变化时自动提交并回写仓库（提交信息带 `[skip ci]`），再执行 `npm run build` 并发布到 Pages。
+    - 同一工作流的 Windows 任务会自动打包桌面版，并把 `ZWL-win32-x64.zip` 上传到 GitHub Releases（固定标签 `desktop-latest`，每次覆盖更新）。网页产物在 GitHub Pages、桌面安装包在 GitHub Releases、运行时缓存在 Actions，本地电脑不再需要保留任何生成文件。
 
 ## 技术栈
 
@@ -68,27 +73,34 @@
 
 - **手机形态（< 900px）**：单列轮播、双列海报网格、底部胶囊导航；可安装为 PWA。
 - **笔记本形态（≥ 900px）**：首页头部单行排列（品牌 / 地区标签 / 搜索）、轮播两张并排、4～5 列海报网格、分类筛选自动换行、用户页双列面板；详情、搜索、数据源弹层变为居中对话框，播放器宽屏居中，底部导航变为悬浮胶囊。
-- **桌面软件（Windows）**：Electron 打包为便携版 `release/ZWL-win32-x64/ZWL.exe`，双击即用，无需安装 Node.js。菜单「视图」可在 **笔记本视图（Ctrl+1）** 与 **手机视图 390×844（Ctrl+2）** 之间一键切换；也可以用 `ZWL.exe --phone` 直接以手机视图启动，在电脑上直接查看两种形态。
+- **桌面软件（Windows）**：Electron 便携版（`ZWL-win32-x64.zip`）由 GitHub Actions 自动打包并发布到 GitHub Releases（`desktop-latest`），下载解压后双击 `ZWL.exe` 即用，无需安装 Node.js。菜单「视图」可在 **笔记本视图（Ctrl+1）** 与 **手机视图 390×844（Ctrl+2）** 之间一键切换；也可以用 `ZWL.exe --phone` 直接以手机视图启动，在电脑上直接查看两种形态。
 - **手机访问**：把 `dist/` 部署到 GitHub Pages 等 HTTPS 静态站点后，用手机浏览器打开并「添加到主屏幕」；本地预览时运行 `npm run preview`，同一局域网手机访问 `http://<电脑IP>:4173`。
 
 ## 默认片源与电视剧过滤
 
-默认片库由 `scripts/fetch-feed.mjs` 在构建期 / 定时任务中抓取多个公开苹果 CMS V10 接口的**电视剧分类**，生成静态快照 `public/live-feed/feed.json`，前端 `src/data/live.js` 启动时读取并注入片库。这样做是因为这些接口不提供 CORS 响应头、部分仅支持 HTTP，浏览器无法直接调用；而快照随站点一起部署，所有用户都能直接访问，视频 m3u8 地址由 hls.js 直接拉取播放。
+默认片库由 `scripts/fetch-feed.mjs` 在构建期 / 每周定时任务中抓取多个公开苹果 CMS V10 接口与妖狐影视接口（`/api/v5/yingshi`）的**电视剧分类**，生成静态快照 `public/live-feed/feed.json`，前端 `src/data/live.js` 启动时读取并注入片库。这样做是因为这些接口不提供 CORS 响应头、部分仅支持 HTTP，浏览器无法直接调用；而快照随站点一起部署，所有用户都能直接访问，视频 m3u8 地址由 hls.js 直接拉取播放。
 
 - **多源自动回退**：脚本内置 30 个接口地址（含量子资源 lzm3u8、红牛资源 hnm3u8、閃電資源、金鹰资源、光速资源、艾旦影视、百度资源等），并额外读取聚合配置 `https://raw.iqiq.io/2hacc/Video/main/zy.json`（自动回退到 GitHub Raw / jsDelivr / GitHub API）与 TVBox 多仓订阅 `https://raw.githubusercontent.com/Lightconer/tvbox-ysc-config/main/output/多仓订阅.json`（同样带 jsDelivr / raw.iqiq.io 回退，并会自动把子仓里的 `gh-proxy` 链接还原为直连 / 镜像地址后读取其 9 个子仓配置），把其中类型为苹果 CMS 的站点地址转换为 JSON 接口后按名称与域名去重，与内置接口一起探测；每个接口同时尝试原始地址与 `https://` 版本，先探测分类表确认存在电视剧分类，再并发采集，单接口失败不影响其他接口。
+- **妖狐影视接口（`/api/v5/yingshi`）**：脚本同时接入 `https://api.yaohud.cn/api/v5/yingshi`（请求参数 `key` + `msg` 搜索关键词、可选 `source` 资源站与 `n` 详情序号，接口不允许传 `page`）。按 `爱情 / 家庭 / 悬疑 / 犯罪 / 喜剧 / 奇幻 / 青春 / 都市 / 古装 / 武侠 / 韩剧 / 日剧 / 医疗 / 职场 / 年代 / 谍战 / 甜宠 / 治愈 / 校园 / 刑侦` 20 个关键词搜索资源站 1（鸿牛影视）与 3（悠悠影院），资源站 4（无界视频）忽略关键词只请求一次；用 `isYaohudDramaItem` 只保留电视剧（排除综艺、动漫、短剧、体育、电影、纪录片等），每个资源站最多 18 条候选、去重后取前 36 条逐条请求详情（`n=序号`，无选集或序号不匹配时改用剧名搜索第一条并校验剧名一致），解析 `episodes[].m3u8url` 后归入韩剧 / 国产剧 / 日剧 / 其他剧集并作为「妖狐影视」来源写入快照。`node scripts/fetch-feed.mjs --yingshi-only` 可只采集并调试该接口。
 - **只采集电视剧**：无论接口来自内置列表、聚合配置还是多仓订阅，都只采集分类名属于 `国产剧 / 大陆剧 / 内地剧`、`韩国剧 / 韩剧(非日韩)`、`日本剧 / 日剧(非日韩)`、`日韩剧`（按地区拆分）、`欧美剧 / 美剧 / 英国剧 / 港台剧 / 香港剧 / 台湾剧 / 泰国剧 / 海外剧 / 新加坡剧` 等电视剧分类；动漫、综艺、电影、短剧、爽剧、解说、体育、演唱会、纪录片等分类与标题一律跳过；名称含动漫 / 动画 / 漫画 / 伦理 / 成人等的站点不参与探测。
 - **内容安全**：伦理、三级、写真、福利、擦边、情色、成人等分类与标题直接丢弃；森林资源、奥斯卡资源网、丝袜资源等成人站点整体排除在采集列表之外。
 - **地区归类**：韩剧 / 日剧按题材关键词纠正；港台剧不归入国产剧，统一显示为「海外剧」；已归属某地区的剧集不会因多标签被错误放进其他地区的列表。
 - **数据清洗**：只保留 `.m3u8` 选集并优先升级为 `https://`，单剧最多 120 集；按标题去重时统一「第二季 / 第2季」写法并忽略末尾年份后缀（如「爱情来了2026」与「爱情来了」视为同一部剧）；同一部剧在多个片源出现时，首个片源作为主线路，其余来源的选集写入 `alternates` 作为备用线路（最多 2 条，每条最多保留前 40 集），供播放失败时自动切换；单个地区上限 100 部、总片库上限 900 部。
-- **自动刷新**：GitHub Actions 的 `Deploy GitHub Pages` 工作流每 6 小时运行一次，在构建前执行 `node scripts/fetch-feed.mjs` 刷新快照；若所有接口均不可用则保留仓库内已有快照继续构建，因此线上片库会随时间自动更新。
+- **自动刷新（每周）**：GitHub Actions 的 `Deploy GitHub Pages` 工作流每周一 03:00（UTC）定时运行，在构建前执行 `node scripts/fetch-feed.mjs` 刷新影视快照；若所有接口均不可用则保留仓库内已有快照继续构建。刷新后若快照有变化，工作流会自动提交并回写仓库，因此线上片库与仓库快照都会随时间自动更新。
 - **当前快照**：同时聚合内置接口、`zy.json` 与多仓订阅中可用的电视剧接口（最多 24 个来源），共数百部电视剧（韩剧 / 国产剧 / 日剧及美剧、英国剧、德国剧、法国剧、加拿大剧、澳大利亚剧、泰国剧、海外剧等），其中大量剧集带有备用线路；每次工作流刷新后来源与数量会自动变化，可在「用户 → 数据源」查看实际来源数、剧集数与更新时间。
 - **离线回退**：若快照请求失败，应用自动切换到内置演示片库并提示，不影响使用。
 
 手动刷新快照：
 
 ```bash
-npm run fetch:feed
+npm run fetch:feed    # 只刷新影视快照 public/live-feed/feed.json
+npm run fetch:music   # 只刷新音乐快照 public/live-music/music.json
+npm run fetch:resources # 依次刷新影视与音乐快照
 ```
+
+### 音乐每周快照
+
+`scripts/fetch-music.mjs` 调用妖狐音乐接口（酷狗 `/api/music/kg` 与 Tidal `/api/music/tidal`，`key` 参数默认使用内置密钥，可用环境变量 `YAOHUD_API_KEY` 覆盖），先生成聚合热歌榜（最多 24 首，记录酷狗 / Tidal 可用状态），再按 13 个音乐标签逐个搜索并整理为标签歌曲池（每池最多 12 首），写入 `public/live-music/music.json`。脚本对每个请求做串行节流与重试（不向接口追加未配置的参数），全部失败时保留仓库内已有快照。前端 `src/lib/music.js` 的 `loadMusicSnapshot` 在在线接口失败时读取该快照，并在推荐 / TOP 榜单面板标注「每周快照 / 每周自动更新快照」；快照本身在每周定时任务与每次推送时自动刷新。
 
 ## 快速开始
 
@@ -98,6 +110,7 @@ npm run fetch:feed
 npm install
 npm run dev        # 开发环境，默认 http://localhost:5173
 npm run fetch:feed # 重新抓取默认片源快照到 public/live-feed/feed.json
+npm run fetch:music # 重新抓取音乐热歌榜与标签歌曲池到 public/live-music/music.json
 npm run build      # 生产构建到 dist/
 npm run preview    # 预览生产包，默认 http://localhost:4173（监听 0.0.0.0，可供手机访问）
 ```
@@ -108,10 +121,10 @@ npm run preview    # 预览生产包，默认 http://localhost:4173（监听 0.0
 
 ```bash
 npm run desktop       # 构建并以桌面窗口启动（开发调试用）
-npm run dist:desktop  # 构建并打包为 release/ZWL-win32-x64/ZWL.exe
+npm run dist:desktop  # 在本机构建并打包为 release/ZWL-win32-x64/ZWL.exe（一般无需手动执行）
 ```
 
-打包产物为便携版文件夹 `release/ZWL-win32-x64`，整个目录复制到其他 Windows 电脑即可运行；同目录下也会生成压缩包 `release/ZWL-win32-x64.zip`，方便发送给他人。首次打包时若本地 `build/electron-cache/` 中没有对应的 Electron 运行时压缩包，会自动下载一次。
+日常使用不需要在本地打包：推送到 `main` 或每周定时任务时，GitHub Actions 的 `desktop` 任务会在 Windows 云端自动执行 `npm run dist:desktop`，并把压缩包 `ZWL-win32-x64.zip` 上传到仓库的 **Releases**（标签 `desktop-latest`），在 GitHub 页面直接下载解压后双击 `ZWL.exe` 即可运行，兼容 Windows x64，无需安装 Node.js。打包产物只存在于 GitHub，本机执行 `dist:desktop` 才会生成 `release/` 与 `build/electron-cache/`，可随时删除。
 
 ## 部署到 GitHub Pages
 
@@ -130,19 +143,19 @@ git push -u origin main
 ```
 
 3. 在仓库页面进入 **Settings → Pages → Build and deployment**，把 **Source** 选为 **GitHub Actions**。
-4. 推送后仓库里的 `.github/workflows/deploy.yml` 会自动执行 `npm ci`、刷新默认片源快照（`node scripts/fetch-feed.mjs`，失败时沿用仓库快照）、`npm run build` 并把 `dist/` 发布到 Pages；工作流同时配置了每 6 小时一次的定时任务以刷新线上片库。在 **Actions** 中看到 `Deploy GitHub Pages` 成功即可访问 `https://<用户名>.github.io/<仓库名>/`。
+4. 推送后仓库里的 `.github/workflows/deploy.yml` 会自动执行 `npm ci`、刷新影视与音乐快照（`node scripts/fetch-feed.mjs`、`node scripts/fetch-music.mjs`，失败时沿用仓库快照）、把变动快照提交并回写仓库、`npm run build` 并把 `dist/` 发布到 Pages；工作流同时配置了**每周一 03:00（UTC）**的定时任务以持续刷新线上资源。在 **Actions** 中看到 `Deploy GitHub Pages` 成功即可访问 `https://<用户名>.github.io/<仓库名>/`。同一工作流还会在 Windows 环境自动打包桌面版并发布到 **Releases**（`desktop-latest`），无需在电脑上保存任何安装包。
 5. 手机浏览器打开该地址后，可在菜单里选择「添加到主屏幕」，以 PWA 形式安装。
 
-> 仓库体积：`public/videos/` 约 22 MB，已随源码纳入版本管理；`node_modules/`、`dist/`、`release/`、`build/electron-cache/` 已写入 `.gitignore`，不会被推送。本地打包用的 Electron 运行时缓存（约 158 MB）不会上传到 GitHub。
+> 仓库体积：`public/videos/` 约 22 MB，已随源码与快照纳入版本管理；`node_modules/`、`dist/`、`release/`、`build/electron-cache/`、`test-results/` 已写入 `.gitignore`，不会被推送，也不会留在 GitHub 仓库中。线上产物全部放在 GitHub Pages 与 Releases，可在本机删除 `dist/`、`release/`、`build/electron-cache/`、`test-results/` 等目录以释放空间。
 
 ## 测试
 
 ```bash
-npm test          # Vitest：片库、视频映射与随机换剧、主题对比度、数据源解析、播放进度、默认片源快照与备用线路 / 11 种方言语料数量 / 天使娘安慰与恶魔娘骂人及川渝骂人话 600 条不重复 / 音乐分类、标签推导、妖狐接口（酷狗 / Tidal）搜索与热门排行、标签推荐、播放链接解析与换源、收藏与播放历史 / 卡通素材 / 本地存储 / 方言朗读共 70 条
-npm run test:e2e  # Playwright：入口与次元音乐盒（推荐 / TOP排行榜 / 收藏 / 搜索 / 本地旋律兜底）/ 方言记录 7 条 + 笔记本宽屏 2 条 + 手机视口与默认片源冒烟 11 条（含备用线路自动切换），共 20 条
+npm test          # Vitest：片库、视频映射与随机换剧、主题对比度、数据源解析（含妖狐影视列表 / 详情）、播放进度、默认片源快照与备用线路 / 11 种方言语料数量 / 天使娘安慰与恶魔娘骂人及川渝骂人话 600 条不重复 / 音乐分类、标签推导、妖狐接口（酷狗 / Tidal）搜索与热门排行、标签推荐、每周音乐快照与推荐挑选、播放链接解析与换源、收藏与播放历史 / 二次元照片形象接口解析（image_url 优先、有效期）与 7 天 / 链接有效期缓存 / 卡通素材 / 本地存储 / 方言朗读共 79 条
+npm run test:e2e  # Playwright：入口与次元音乐盒（推荐 / TOP排行榜 / 收藏 / 搜索 / 每周快照与本地旋律兜底）/ 二次元照片形象 2 条 / 方言记录 4 条，共 9 条 + 笔记本宽屏 2 条 + 手机视口与默认片源冒烟 11 条（含备用线路自动切换），共 22 条
 ```
 
-首次运行端到端测试前需安装浏览器：`npx playwright install chromium`。端到端测试覆盖：粉蓝渐变入口选择页与 ZWL 连笔字标、次元音乐盒二次元界面与三个分区（推荐的标签推荐与换一批、TOP 热歌榜聚合排行、收藏与取消收藏）、搜索歌曲与快捷搜索（用本地 WAV 与模拟妖狐酷狗 / Tidal 接口，校验请求均带密钥）、在线播放与本地旋律兜底（切歌 / 暂停 / 音量记忆、失败时推荐走「音乐接口网络连接失败」提示）、收藏与设置持久化、记录页 11 种方言用左右小箭头按顺序循环切换 / 换一句 / 保存记录且界面不出现数据库或 IndexedDB 字样、校验数据库版本 2 与索引、页面不存在任何邮件相关元素、旧版 localStorage 记录自动迁移、刷新后记录仍保留、导出 JSON 文件（`zwl-dialect-*.json`）、删除单条与清空全部记录、点击句子 / 按钮朗读（校验文本与语言）；视频页顶栏返回主页按钮（首页与分类页）、播放器进度条真实拖动定位、主线路失败时自动切换备用线路且不显示错误提示、播放页相关题材推荐与点击切换；以及底部三个入口与下滑自动加载、分类筛选、刷新 / 换一批后展示不同剧情、搜索 → 详情 → 播放与继续观看、主题持久化与数据源添加校验，笔记本宽屏下的单行头部、五列网格、居中对话框与用户页双列布局，还有默认片源聚合快照下的首页推荐、详情来源、播放器加载、换一批与刷新换剧、用户页片源信息展示（移动端冒烟用例会拦截快照请求以验证演示片库回退路径）。
+首次运行端到端测试前需安装浏览器：`npx playwright install chromium`。端到端测试覆盖：粉蓝渐变入口选择页与 ZWL 连笔字标、次元音乐盒二次元界面与三个分区（推荐的标签推荐与换一批、TOP 热歌榜聚合排行、收藏与取消收藏）、搜索歌曲与快捷搜索（用本地 WAV 与模拟妖狐酷狗 / Tidal 接口，校验请求均带密钥）、在线播放与本地旋律兜底（离线时推荐 / TOP 自动回退到 `public/live-music/music.json` 并标注「每周快照 / 每周自动更新快照」，快照歌曲播放地址获取失败时切本地旋律，切歌 / 暂停 / 音量记忆）、二次元照片形象（模拟 `/api/acg/adaptive` 返回 `base_api_url + image_url + expire_seconds`，校验优先取 `image_url`、音乐盒顶部与用户页头像展示及缓存复用，以及接口不可用时回退本地 SVG 插画）、收藏与设置持久化、记录页 11 种方言用左右小箭头按顺序循环切换 / 换一句 / 保存记录且界面不出现数据库或 IndexedDB 字样、校验数据库版本 2 与索引、页面不存在任何邮件相关元素、旧版 localStorage 记录自动迁移、刷新后记录仍保留、导出 JSON 文件（`zwl-dialect-*.json`）、删除单条与清空全部记录、点击句子 / 按钮朗读（校验文本与语言）；视频页顶栏返回主页按钮（首页与分类页）、播放器进度条真实拖动定位、主线路失败时自动切换备用线路且不显示错误提示、播放页相关题材推荐与点击切换；以及底部三个入口与下滑自动加载、分类筛选、刷新 / 换一批后展示不同剧情、搜索 → 详情 → 播放与继续观看、主题持久化与数据源添加校验，笔记本宽屏下的单行头部、五列网格、居中对话框与用户页双列布局，还有默认片源聚合快照下的首页推荐、详情来源、播放器加载、换一批与刷新换剧、用户页片源信息展示（移动端冒烟用例会拦截快照请求以验证演示片库回退路径）。
 
 ## 添加数据源
 
@@ -192,6 +205,7 @@ JSON 片单每个条目的字段：
 - `peachy.v1.progress`：观看进度
 - `peachy.v1.sources`：自定义数据源
 - `peachy.v1.music`：音乐播放器设置（`{ volume: 0 ~ 1, favorites: [], history: [] }`），`favorites` 为收藏的歌曲，`history` 为最近播放的 12 首歌曲（含标签与播放时间，用于推荐相似音乐）；兼容旧版仅含 `volume` 的数据
+- `peachy.v1.acg.image`：二次元照片形象的缓存（`{ url, fetchedAt, expiresAt? }`），最长缓存 7 天，并遵循接口返回的链接有效期（`expire_seconds` / `expire_time`），到期后自动向 `acg/adaptive` 接口重新获取；接口不可用或图片加载失败时保留旧缓存或回退本地插画
 - `peachy.v1.records`：旧版本记录页的最近记录，首次打开记录页时会自动迁移进 IndexedDB（补全为默认方言「四川话」）并移除；原 `peachy.v1.game`、`peachy.v1.mail` 键已不再使用
 
 ## PWA
@@ -207,16 +221,18 @@ vite.config.js
 playwright.config.js
 .gitignore
 .github/workflows/
-  deploy.yml              推送到 main 后自动构建并发布到 GitHub Pages
+  deploy.yml              推送 / 每周定时刷新影视与音乐快照、发布 Pages，并把桌面版打包发布到 GitHub Releases
 electron/
   main.cjs                桌面端主进程：内置静态服务、宽屏/手机视图切换菜单
 scripts/
-  fetch-feed.mjs          抓取多源电视剧接口并生成默认片源快照
+  fetch-feed.mjs          抓取多源电视剧接口（含妖狐影视 /api/v5/yingshi）并生成默认片源快照
+  fetch-music.mjs         抓取妖狐音乐热歌榜与标签歌曲池并生成每周音乐快照
   dist.mjs                使用 @electron/packager 打包 Windows 便携版
 build/
   icon.ico                桌面软件图标
 public/
   live-feed/feed.json     默认片源快照（多源聚合的电视剧列表，由 fetch-feed.mjs 生成）
+  live-music/music.json   每周音乐快照（热歌榜 + 13 个标签歌曲池，由 fetch-music.mjs 生成）
   demo-feed.json          示例 JSON 片单（视频使用相对路径）
   manifest.webmanifest    PWA 清单（相对路径）
   sw.js                   Service Worker（按作用域缓存，兼容子路径部署）
@@ -225,8 +241,8 @@ public/
 src/
   App.jsx                 页面切换、入口选择、全局状态、默认片源加载与弹层
   components/             EntryScreen / ZwlLogo（连笔字标）/ Home / HeroCarousel / Category / Profile
-                          SearchOverlay / Detail / Player / SourceSheet / ShowCard / Poster
-  components/music/       MusicPlayer（次元音乐盒：推荐 / TOP排行榜 / 收藏、标签推荐、搜索、妖狐接口播放与本地旋律兜底）、AnimeGirl（二次元猫耳少女 SVG 插画）
+                          SearchOverlay / Detail / Player / SourceSheet / ShowCard / Poster / AcgImage（二次元照片形象）
+  components/music/       MusicPlayer（次元音乐盒：推荐 / TOP排行榜 / 收藏、标签推荐、搜索、妖狐接口播放、每周快照与本地旋律兜底）、AnimeGirl（二次元猫耳少女 SVG 插画）
   components/game/        RecordApp（记录页：天使娘安慰 + 恶魔娘骂人 + 左右箭头切方言 + 方言记录）、CartoonCharacter（天使娘 / 恶魔娘 SVG 形象）
   data/companion.js       记录页卡通形象使用的发型与服装素材
   data/dialects.js        11 种方言 × 天使娘安慰（soft）/ 恶魔娘骂人（sharp）语料（共 3000 条）与随机取句
@@ -234,17 +250,19 @@ src/
   data/catalog.js         分类体系、演示片库、选集与筛选
   data/art.js             插画风 SVG 海报与横版背景生成
   hooks/usePersistentState.js
+  hooks/useAcgImage.js    读取 / 刷新二次元照片形象（缓存上限 7 天并按链接有效期刷新、加载失败重取一次）
   lib/theme.js            配色生成与对比度校验
-  lib/music.js            音乐分类与标签体系、妖狐音乐接口（酷狗 / Tidal）请求队列与重试、热门排行合并、标签推荐、播放链接解析与换源、收藏 / 历史工具与 Web Audio 本地旋律合成
+  lib/acg.js              妖狐二次元照片形象接口（/api/acg/adaptive）解析（image_url 优先）、7 天上限 / 链接有效期缓存与兜底
+  lib/music.js            音乐分类与标签体系、妖狐音乐接口（酷狗 / Tidal）请求队列与重试、热门排行合并、标签推荐、每周快照加载与推荐挑选、播放链接解析与换源、收藏 / 历史工具与 Web Audio 本地旋律合成
   lib/speech.js           方言朗读（Web Speech API 语音合成、中文 / 粤语语音匹配）
   lib/recordDb.js         记录页数据库层（IndexedDB peachy-tv-db v2 / records 的增删改查、旧数据迁移与文件导出）
-  lib/sources.js          数据源识别、解析与连接
+  lib/sources.js          数据源识别、解析与连接（含妖狐影视列表 / 详情解析）
   lib/progress.js         进度合并与继续观看列表
   lib/storage.js          localStorage 安全读写
   styles/index.css        设计系统与全部页面样式（含入口页 / 音乐播放器 / 方言安慰与骂人记录）
 tests/
-  *.test.js               Vitest 单元测试（含 live.test.js 快照校验与 companion.test.js 方言 / 音乐 / 数据库测试）
-  e2e/companion.spec.js   Playwright 入口 / ZWL 字标 / 音乐播放器 / 方言记录与数据库测试
+  *.test.js               Vitest 单元测试（含 live.test.js 快照校验、acg.test.js 形象接口与 companion.test.js 方言 / 音乐 / 数据库测试）
+  e2e/companion.spec.js   Playwright 入口 / ZWL 字标 / 音乐播放器 / 照片形象 / 方言记录与数据库测试
   e2e/smoke.spec.js       Playwright 手机视口端到端测试
   e2e/desktop.spec.js     Playwright 笔记本宽屏布局测试
 ```

@@ -3,11 +3,14 @@ import {
   buildCmsUrl,
   createSourceId,
   isDirectVideoUrl,
+  isYaohudDramaItem,
   loadSource,
   normalizeSourceUrl,
   parseCmsPayload,
   parseJsonFeed,
   parseSourcePayload,
+  parseYaohudYingshiDetail,
+  parseYaohudYingshiList,
   validateSourceDraft,
 } from '../src/lib/sources';
 
@@ -248,5 +251,87 @@ describe('远程数据源加载', () => {
       ),
     );
     await expect(loadSource(SOURCE)).rejects.toThrow('没有解析到可播放的内容');
+  });
+});
+
+describe('妖狐影视接口（/api/v5/yingshi）解析', () => {
+  it('列表解析保留序号并过滤非电视剧条目', () => {
+    const list = parseYaohudYingshiList({
+      code: 200,
+      data: {
+        list: [
+          { n: 1, id: 90305, name: '庆余年 第二季', type: '国产剧', area: '中国大陆', pic: 'https://img.test/a.jpg' },
+          { n: 2, id: 1001, name: '某综艺', type: '大陆综艺', area: '中国大陆' },
+          { n: 3, id: 1002, name: '某电影', type: '动作片', area: '中国香港' },
+          { n: 4, id: 1003, name: '某动漫', type: '国产动漫' },
+          { n: 5, id: 1004, name: '清洁工（韩剧）', type: '韩剧', area: '韩国' },
+          { n: 0, id: 1005, name: '无序号', type: '国产剧' },
+        ],
+      },
+    });
+    expect(list).toHaveLength(5);
+    expect(list.filter(isYaohudDramaItem).map((item) => item.name)).toEqual([
+      '庆余年 第二季',
+      '清洁工（韩剧）',
+    ]);
+    expect(list[0]).toMatchObject({ n: 1, id: '90305', type: '国产剧', area: '中国大陆' });
+    expect(list.find((item) => item.name === '清洁工（韩剧）')?.n).toBe(5);
+
+    expect(isYaohudDramaItem({ name: '庆余年', type: '国产剧' })).toBe(true);
+    expect(isYaohudDramaItem({ name: '综艺', type: '大陆综艺' })).toBe(false);
+    expect(isYaohudDramaItem({ name: '脱口秀大会', type: '国产剧' })).toBe(false);
+    expect(isYaohudDramaItem({ name: '某短剧', type: '短剧' })).toBe(false);
+    expect(isYaohudDramaItem(null)).toBe(false);
+  });
+
+  it('详情解析生成带 m3u8 选集、地区标签与封面的剧集', () => {
+    const show = parseYaohudYingshiDetail(
+      {
+        id: 90305,
+        name: '庆余年 第二季',
+        type: '国产剧',
+        class: '剧情',
+        area: '中国大陆',
+        year: '2024',
+        douban_score: '8.5',
+        intro: '<p>范闲回归南庆</p>',
+        pic: 'https://img.test/qyn.jpg',
+        episodes: [
+          { title: '第01集', url: 'https://cdn.test/1.m3u8', m3u8url: 'https://m3u8.yaohud.cn/?url=x' },
+          { title: '第02集', url: 'http://cdn.test/2.m3u8' },
+          { title: '无效', url: 'https://cdn.test/2.mp4' },
+          { title: '', url: '' },
+        ],
+      },
+      { id: 'yhys', name: '妖狐影视', url: 'https://api.yaohud.cn/api/v5/yingshi' },
+    );
+    expect(show).toBeTruthy();
+    expect(show).toMatchObject({
+      title: '庆余年 第二季',
+      region: 'cn',
+      regionLabel: '国产剧',
+      source: 'yhys',
+      sourceName: '妖狐影视',
+      rating: 8.5,
+      remotePoster: 'https://img.test/qyn.jpg',
+      episodesCount: 2,
+      isBuiltin: false,
+    });
+    expect(show.tags).toEqual(expect.arrayContaining(['国产剧', '剧情片']));
+    expect(show.episodes).toEqual([
+      { name: '第01集', url: 'https://cdn.test/1.m3u8' },
+      { name: '第02集', url: 'http://cdn.test/2.m3u8' },
+    ]);
+    expect(show.synopsis).toBe('范闲回归南庆');
+
+    const krShow = parseYaohudYingshiDetail(
+      { id: 1, name: '清洁工', type: '韩剧', area: '韩国', episodes: [{ title: '第1集', url: 'https://cdn.test/a.m3u8' }] },
+      { id: 'yhys', name: '妖狐影视' },
+    );
+    expect(krShow.region).toBe('kr');
+    expect(krShow.regionLabel).toBe('韩剧');
+    // 没有可播放的选集时不生成条目
+    expect(parseYaohudYingshiDetail({ name: '空剧', episodes: [] }, {})).toBeNull();
+    expect(parseYaohudYingshiDetail(null, {})).toBeNull();
   });
 });

@@ -17,6 +17,7 @@ import {
 import {
   DEFAULT_RECOMMEND_TAGS,
   HOT_CHART_QUERY,
+  MUSIC_FEED_FILE,
   MUSIC_GENRES,
   MUSIC_TAGS,
   PLAYER_TRACKS,
@@ -34,9 +35,12 @@ import {
   formatMusicTime,
   getGenre,
   getMusicTag,
+  loadMusicSnapshot,
   mergeRecentlyPlayed,
+  normalizeMusicSnapshot,
   normalizeYaohudTrack,
   pickRecommendTagIds,
+  pickSnapshotRecommendations,
   resolveTrackPlayUrl,
   toggleFavoriteTrack,
 } from '../src/lib/music';
@@ -516,6 +520,76 @@ describe('ZWL：音乐播放器工具', () => {
   it('本地旋律播放器在无浏览器音频环境下安全返回 null', () => {
     expect(SYNTH_DURATION).toBeGreaterThanOrEqual(60);
     expect(createSynthPlayer('pop')).toBeNull();
+  });
+
+  it('每周音乐快照：清洗热歌榜与标签歌曲池，并从标签池挑选推荐', () => {
+    expect(MUSIC_FEED_FILE).toContain('live-music/music.json');
+    const snapshot = normalizeMusicSnapshot({
+      updatedAt: '2026-12-29T00:00:00.000Z',
+      hotChartSources: { kg: true, tidal: true },
+      hotChart: [
+        { id: 'kg:偏爱|陈奕迅', source: 'kg', query: '热歌榜', index: 1, title: '偏爱', artist: '陈奕迅', rank: 9 },
+        { id: 'kg:偏爱|陈奕迅', source: 'kg', title: '偏爱', artist: '陈奕迅' },
+        { title: '热爱105°C的你', artist: '阿肆', source: 'tidal', artwork: 'http://img.test/a.jpg' },
+        { title: '' },
+      ],
+      tagPools: {
+        anime: [
+          { id: 'kg:二次元心动|星野', title: '二次元心动', artist: '星野', tags: ['anime'] },
+          { id: 'kg:重复|重复', title: '重复', artist: '重复' },
+          { id: 'kg:重复|重复', title: '重复', artist: '重复' },
+        ],
+        cute: [{ id: 'kg:可爱也没关系|甜心', title: '可爱也没关系', artist: '甜心', tags: ['cute', 'sweet'] }],
+        unknownTag: [{ title: '未知标签', artist: '某人' }],
+      },
+    });
+    expect(snapshot.hotChart.map((track) => track.title)).toEqual(['偏爱', '热爱105°C的你']);
+    expect(snapshot.hotChart.map((track) => track.rank)).toEqual([1, 2]);
+    expect(snapshot.hotChart[1].artwork).toBe('https://img.test/a.jpg');
+    expect(snapshot.hotChartSources).toEqual({ kg: true, tidal: true });
+    expect(Object.keys(snapshot.tagPools)).toEqual(['anime', 'cute']);
+    expect(snapshot.tagPools.anime).toHaveLength(2);
+    expect(snapshot.tagPools.anime[0].reasonTag).toBe('anime');
+
+    const rec = pickSnapshotRecommendations(
+      snapshot,
+      [{ id: 'kg:听过|歌手', title: '听过', tags: ['cute'] }],
+      0,
+    );
+    expect(rec.basedOn).toBe('听过');
+    expect(rec.tags).toEqual(['cute', 'anime']);
+    expect(rec.tracks.map((track) => track.title)).toEqual(['可爱也没关系', '二次元心动', '重复']);
+    expect(rec.tracks[0].reasonTag).toBe('cute');
+
+    expect(() => normalizeMusicSnapshot(null)).toThrow('格式不正确');
+    expect(() => normalizeMusicSnapshot({ hotChart: [], tagPools: {} })).toThrow('为空');
+  });
+
+  it('loadMusicSnapshot 读取快照文件并拒绝异常返回', async () => {
+    const calls = [];
+    const fetchMock = async (url) => {
+      calls.push(String(url));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          updatedAt: '2026-12-29T00:00:00.000Z',
+          hotChart: [{ id: 'kg:晴天|周杰伦', source: 'kg', title: '晴天', artist: '周杰伦', rank: 1 }],
+          tagPools: { anime: [{ id: 'kg:二次元|星', title: '二次元', artist: '星' }] },
+        }),
+      };
+    };
+    const snapshot = await loadMusicSnapshot({ fetchImpl: fetchMock });
+    expect(calls[0]).toContain('live-music/music.json');
+    expect(snapshot.hotChart[0].title).toBe('晴天');
+    expect(snapshot.tagPools.anime[0].reasonTag).toBe('anime');
+
+    await expect(
+      loadMusicSnapshot({
+        fetchImpl: async () => ({ ok: false, status: 404, json: async () => ({}) }),
+        force: true,
+      }),
+    ).rejects.toThrow('HTTP 404');
   });
 });
 

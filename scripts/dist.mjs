@@ -39,7 +39,13 @@ const appPaths = await packager({
   prune: true,
   quiet: true,
   electronZipDir: hasLocalZip ? zipDir : undefined,
-  download: hasLocalZip ? undefined : { mirror: process.env.ELECTRON_MIRROR || 'https://npmmirror.com/mirrors/electron/' },
+  // 本地未缓存运行时：默认使用 Electron 官方发布地址（GitHub Actions 可直连）；
+  // 国内网络可设置环境变量 ELECTRON_MIRROR 指定镜像
+  download: hasLocalZip
+    ? undefined
+    : process.env.ELECTRON_MIRROR
+      ? { mirror: process.env.ELECTRON_MIRROR }
+      : undefined,
   ignore: [
     /^\/src($|\/)/,
     /^\/tests($|\/)/,
