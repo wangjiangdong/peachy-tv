@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import HeroCarousel from './HeroCarousel';
 import ShowCard from './ShowCard';
+import ZwlLogo from './ZwlLogo';
 import { getBackdropLayers } from '../data/art';
 import {
   GRID_INITIAL,
@@ -145,14 +146,12 @@ export default function Home({
             type="button"
             className="brand"
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            aria-label="桃气 TV"
+            aria-label="ZWL"
           >
             <span className="brand__mark" aria-hidden="true">
               <Flower2 size={18} strokeWidth={2.3} />
             </span>
-            <span className="brand__name">
-              桃气<em>TV</em>
-            </span>
+            <ZwlLogo className="brand__logo" />
           </button>
           <div className="home-top__actions">
             <button

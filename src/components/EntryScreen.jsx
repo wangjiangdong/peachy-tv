@@ -1,4 +1,5 @@
-import { BookHeart, Clapperboard, Flower2, Gamepad2, Sparkles } from 'lucide-react';
+import { Clapperboard, Gamepad2, MessagesSquare, Sparkles } from 'lucide-react';
+import ZwlLogo from './ZwlLogo';
 
 const CHOICES = [
   {
@@ -11,16 +12,16 @@ const CHOICES = [
   {
     id: 'game',
     label: '游戏',
-    en: 'GAME',
-    desc: '学说话 · 换装 · 听音乐',
+    en: 'MUSIC',
+    desc: '音乐播放器 · 听歌',
     icon: Gamepad2,
   },
   {
     id: 'record',
     label: '记录',
-    en: 'DIARY',
-    desc: '好心情 · 坏心情',
-    icon: BookHeart,
+    en: 'ROAST',
+    desc: '方言骂人 · 吐槽',
+    icon: MessagesSquare,
   },
 ];
 
@@ -32,21 +33,14 @@ export default function EntryScreen({ onSelect }) {
       <div className="entry-blob entry-blob--lilac" aria-hidden="true" />
 
       <header className="entry-brand">
-        <span className="entry-brand__mark" aria-hidden="true">
-          <Flower2 size={22} strokeWidth={2.3} />
-        </span>
-        <div>
-          <p className="entry-brand__name">
-            桃气<em>TV</em>
-          </p>
-          <p className="entry-brand__tag">
-            <Sparkles size={13} aria-hidden="true" /> 把心动装进口袋
-          </p>
-        </div>
+        <ZwlLogo className="entry-brand__logo" />
+        <p className="entry-brand__tag">
+          <Sparkles size={13} aria-hidden="true" /> 把心动装进口袋
+        </p>
       </header>
 
       <main className="entry-main">
-        <p className="entry-kicker">PEACHY MOMENTS</p>
+        <p className="entry-kicker">ZWL MOMENTS</p>
         <h1 className="entry-title">今天想做什么呢？</h1>
         <p className="entry-sub">轻触圆形按钮，开启属于你的粉蓝时光</p>
 

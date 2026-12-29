@@ -1,6 +1,6 @@
 import { ALL_CATEGORY_LABELS, GENRE_CATEGORIES, REGION_CATEGORIES, hashString } from '../data/catalog.js';
 
-export const BUILTIN_SOURCE_NAME = '桃气演示片库';
+export const BUILTIN_SOURCE_NAME = 'ZWL 演示片库';
 
 const DIRECT_EXTENSIONS = ['.m3u8', '.mp4', '.webm', '.mov', '.m4v'];
 

@@ -4,7 +4,7 @@ const fs = require('fs');
 const http = require('http');
 
 const DIST_DIR = path.join(__dirname, '..', 'dist');
-const APP_TITLE = '桃气 TV';
+const APP_TITLE = 'ZWL';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -167,15 +167,15 @@ function buildMenu() {
       label: '帮助',
       submenu: [
         {
-          label: '关于桃气 TV',
+          label: '关于 ZWL',
           click: () => {
             const { dialog } = require('electron');
             dialog.showMessageBox(mainWindow, {
               type: 'info',
-              title: '关于桃气 TV',
-              message: '桃气 TV · v1.0.0',
+              title: '关于 ZWL',
+              message: 'ZWL · v1.0.0',
               detail:
-                '淡粉与淡蓝的移动端追剧视频播放器。\n\n按 Ctrl+1 切换笔记本视图，按 Ctrl+2 切换手机视图。\n内置片库为演示内容，示例视频仅用于功能演示。',
+                '淡粉与淡蓝的移动端追剧视频播放器，内置音乐播放器与方言骂人记录。\n\n按 Ctrl+1 切换笔记本视图，按 Ctrl+2 切换手机视图。\n内置片库为演示内容，示例视频仅用于功能演示。',
             });
           },
         },
@@ -241,7 +241,7 @@ if (!gotLock) {
       appUrl = url;
     } catch (error) {
       const { dialog } = require('electron');
-      dialog.showErrorBox('无法启动桃气 TV', error.message || String(error));
+      dialog.showErrorBox('无法启动 ZWL', error.message || String(error));
       app.quit();
       return;
     }

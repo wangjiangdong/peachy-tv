@@ -122,7 +122,7 @@ export default function Profile({
             <Flower2 size={25} strokeWidth={2.1} />
           </span>
           <div className="profile-card__who">
-            <h2>桃气观众</h2>
+            <h2>ZWL 观众</h2>
             <p>今天也要看一部让人心动的剧</p>
           </div>
         </div>
@@ -356,7 +356,7 @@ export default function Profile({
               <span className="source-row__name" title={liveReady ? liveInfo.api : undefined}>
                 {liveReady
                   ? `${liveInfo.sourceName || '量子资源'} · ${liveInfo.sourceCount || 1} 个接口`
-                  : '桃气演示片库'}
+                  : 'ZWL 演示片库'}
               </span>
               <span className="source-row__status">
                 {liveReady
@@ -478,7 +478,7 @@ export default function Profile({
         <span className="brand__mark brand__mark--small" aria-hidden="true">
           <Flower2 size={14} strokeWidth={2.3} />
         </span>
-        <p>桃气 TV · v1.0.0</p>
+        <p>ZWL · v1.0.0</p>
         <p>片源来自公开采集接口，视频内容仅供学习与功能演示</p>
       </footer>
     </div>

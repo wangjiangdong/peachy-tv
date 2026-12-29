@@ -1,6 +1,6 @@
-# 桃气 TV
+# ZWL
 
-淡粉与淡蓝配色的移动端追剧视频播放器（PWA），同时内置「桃气小伴」语音互动游戏与「心情信箱」记录页。打开应用会先出现粉蓝渐变的圆形入口选择页（视频 / 游戏 / 记录）：视频页默认片源聚合了多个公开采集接口的**真实电视剧**（仅保留韩剧 / 国产剧 / 日剧及欧美、港台、泰国等地区剧集，不采集电影、综艺、动漫、短剧等内容），提供韩国剧 / 中国剧 / 日本剧三个剧场、分类筛选、搜索、追剧进度记忆、自定义视频播放器、主题配色与自定义数据源；每次刷新页面都会换一批不同的推荐剧集。游戏页的卡通形象「桃气小伴」可以听你说话并重复、换装换环境、播放音乐并换上对应曲风的服装，还内置 50 个语音彩蛋；记录页的天使娘与恶魔娘会把你的好心情 / 坏心情存进浏览器内置数据库 IndexedDB，并发送到指定邮箱。应用可部署到 GitHub Pages 供笔记本与手机同时访问。
+淡粉与淡蓝配色的移动端追剧视频播放器（PWA），应用名与品牌字标为连笔手写的 **ZWL**（SVG 一笔连写 Z → W → L，用于入口页、首页、启动屏、记录页与播放器顶栏以及桌面版名称）。打开应用会先出现粉蓝渐变的圆形入口选择页（视频 / 游戏 / 记录）：视频页默认片源聚合了多个公开采集接口的**真实电视剧**（仅保留韩剧 / 国产剧 / 日剧及欧美、港台、泰国等地区剧集，不采集电影、综艺、动漫、短剧等内容），提供韩国剧 / 中国剧 / 日本剧三个剧场、分类筛选、搜索、追剧进度记忆、自定义视频播放器、主题配色与自定义数据源；每次刷新页面都会换一批不同的推荐剧集。游戏页是一个**音乐播放器**，可搜索歌曲在线试听、播放默认列表并记忆音量，没有网络时自动切换本地旋律；记录页是**方言骂人**（搞笑吐槽），天使娘「绵里藏针」与恶魔娘「火力全开」按 10 种方言生成吐槽句子，写好的内容只存入浏览器内置数据库 IndexedDB，可查看、导出、删除与清空。应用可部署到 GitHub Pages 供笔记本与手机同时访问。
 
 ## 功能一览（对照需求）
 
@@ -34,22 +34,19 @@
    - 清空观看记录、恢复默认外观。
    - 「返回入口选择」按钮可回到视频 / 游戏 / 记录选择页。
 8. **入口选择页**
-   - 打开应用首先出现粉蓝渐变圆形的「视频 / 游戏 / 记录」三个选项，轻触进入对应页面；视频页仍保留原有加载、导航与全部播放功能，也可从用户页返回入口重新选择。桌面端与手机端均自适应排版。
-9. **游戏页「桃气小伴」**
-   - **学说话**：点击麦克风后通过 Web Speech API 识别你说的话，说出 / 输入一句，卡通形象就用当前音色重复一句；开启「连续聆听」后会自动继续听下一句。浏览器不支持语音识别时可在输入框打字，同样会重复你说的话。
-   - **至少 10 种音色**：内置 13 种音色（甜心蜜糖、元气萝莉、清澈正太、温柔御姐、清冷御姐、沉稳大叔、机械电子、软萌奶音、机灵小黄人、慢吞吞树懒、急性子麻雀、空灵仙子、小恶魔低语），通过系统语音与音高 / 语速组合模拟，可在「设置」中一键切换并试听。
-   - **底部三个入口**：首页 / 换装 / 设置；顶栏显示当前音色并可快速跳转设置。
-   - **换装**：8 款发型、6 套服装（含淡青旗袍 / 汉服、粉色 JK / 洛丽塔、酷潮流外套）、6 双鞋子、7 个环境（樱花庭院、星空夜晚、温馨卧室、云朵仙境、炫彩舞台、海边日落、雪夜童话）；切换环境时人物会做出对应表情、动作与台词，点击或摸摸人物会轮换 10 组动作与台词。
-   - **50 个语音彩蛋**：提到「王姜东」会说出「我爱你」并出现爱心；说「播放音乐」会先问「想听什么歌曲呀？」，再说出歌名即可点歌；完整审核清单见仓库根目录 [彩蛋清单.md](./彩蛋清单.md)，与 `src/data/easterEggs.js` 一一对应。
-   - **音乐与曲风换装**：点歌后通过 iTunes Search API 播放在线试听（失败或受限时用 Web Audio 本地旋律兜底）；古风歌曲换上淡青旗袍 / 汉服跳古典舞，可爱歌曲换上粉色 JK / 洛丽塔跳可爱舞，潮流歌曲换上酷外套耍酷，其他流行歌随音乐摇摆；底部音乐条支持暂停提示后继续播放与停止。
-10. **记录页「心情信箱」**
-    - 展示两个卡通形象：天使娘（表示好心情）与恶魔娘（表示坏心情），点击形象或按钮打开输入页。
-    - **数据库存储**：写好的内容会先存入浏览器内置数据库 IndexedDB —— 数据库名 `peachy-tv-db`（版本 1），数据表 `records`，主键 `id`，索引 `byCreatedAt / byTarget / byEmailStatus`。每条记录包含 `id / target / role / mood / content / createdAt / time / words / emailTo / emailStatus / channel / updatedAt` 字段；即使邮件发送失败或待激活，内容也已经先保存进数据库，不会丢失。旧版本保存在 `localStorage` 的最近记录会在首次打开时自动迁移进数据库。
-    - **数据库管理**：页面底部「数据库里的心情」实时读取数据库，显示记录条数与邮件状态（已寄往邮箱 / 邮件待激活 / 邮件未寄出），支持导出 JSON 文件、删除单条记录、清空全部记录。
-    - 写完点击发送后会把记录发送到 `15736514172@163.com`，支持两个免后端邮件通道：
-      - **FormSubmit（默认）**：首次使用需要在 163 邮箱点击 FormSubmit 发来的「ACTIVATE FORM」激活邮件（仅一次）；发送请求可能较慢，页面会等待最长 60 秒并提示进度。未激活时输入页会显示中文激活步骤、打开 163 邮箱链接与「我已激活，重新发送」按钮（重发只更新同一条数据库记录的邮件状态，不会重复写入）；发送数据使用 ASCII 字段名（`name / role / mood / message / time`），避免中文键名被服务端丢弃。
-      - **Web3Forms（可选，更快）**：在记录页「邮件通道设置」里粘贴一次 Access Key（到 web3forms.com 输入收件邮箱即可免费获取，保存在本机浏览器），之后几十毫秒内直达邮箱。
-    - 发送失败时给出原因提示，并提供 `mailto:` 邮件客户端链接、「复制内容并打开 163 邮箱」与复制邮箱地址的兜底；内容仍保留在数据库里，可随时查看或导出。
+   - 打开应用首先出现粉蓝渐变圆形的「视频 / 游戏 / 记录」三个选项，轻触进入对应页面；顶部与各页面使用 ZWL 连笔字标，视频页仍保留原有加载、导航与全部播放功能，也可从用户页返回入口重新选择。桌面端与手机端均自适应排版。
+9. **游戏页「音乐播放器」**
+   - 入口仍叫「游戏」（英文标注 MUSIC），页面内是一个完整的音乐播放器，原「桃气小伴」语音学说话、换装、环境、50 个彩蛋与按曲风换装跳舞等玩法已全部移除。
+   - **播放列表**：内置 6 首默认曲目（青花瓷、小星星、双截棍、晴天、稻香、孤勇者），按歌名与曲风自动归类为古风 / 可爱 / 潮流 / 流行，封面与标签随曲风变色。
+   - **播放控制**：播放 / 暂停、上一首 / 下一首、当前曲目再次点击暂停、进度条（在线试听可拖动）、音量滑杆与一键静音；音量保存在本机 `peachy.v1.music`，刷新后自动恢复。
+   - **在线试听与搜索**：通过 iTunes Search API 搜索歌曲或歌手，返回 30 秒试听片段；支持输入框搜索与 5 个快捷搜索标签（青花瓷、小星星、双截棍、晴天、孤勇者），点击结果即可播放。
+   - **本地旋律兜底**：没有网络、搜索失败、试听地址不可用或被浏览器拦截自动播放时，用 Web Audio 振荡器按曲风合成 96 秒本地旋律，依然可以播放 / 暂停 / 切歌 / 调音量，不会出现点了没反应的情况。
+10. **记录页「方言骂人」**
+    - 展示两个卡通形象：天使娘（风格「绵里藏针」，阴阳怪气）与恶魔娘（风格「火力全开」，毒舌开骂），点击形象或「让天使娘 / 恶魔娘开骂」按钮打开输入页。
+    - **10 种方言**：四川话、东北话、广东话、河南话、陕西话、天津话、上海话、湖南话、北京话、山东话，每种方言各带 3 句「绵里藏针」与 3 句「火力全开」搞笑吐槽句子（不带脏字、不针对具体的人）；输入页可切换方言、点「换一句」重抽（不会连续重复同一句），也可以直接在文本框中改字，最多 600 字。
+    - **只存数据库，不再发送邮件**：原记录页的 FormSubmit / Web3Forms 邮件发送、激活引导、`mailto:` 兜底、Web3Forms Access Key 设置等邮件相关功能已全部删除；写好的句子只存入浏览器内置数据库 IndexedDB，并明确提示仅作搞笑吐槽。
+    - **数据库存储**：数据库名 `peachy-tv-db`（版本 **2**，从版本 1 自动升级并删除旧邮件索引），数据表 `records`，主键 `id`，索引 `byCreatedAt / byTarget / byDialect`。每条记录包含 `id / target / role / style / dialectId / dialect / content / createdAt / time / words / updatedAt` 字段，不再包含任何邮件字段。旧版本保存在 `localStorage`（`peachy.v1.records`）的最近记录会在首次打开时自动迁移进数据库并补全为默认方言「四川话」。
+    - **数据库管理**：页面底部「数据库里的方言记录」实时读取数据库，显示记录条数、数据库 / 表名与每条记录的「角色 + 方言 + 风格」标签，支持导出 JSON 文件（文件名 `zwl-dialect-YYYYMMDD-HHmm.json`，内容含 `app: "ZWL · 方言骂人"` 与全部结构化记录）、删除单条记录、清空全部记录（带二次确认）。
 
 ## 技术栈
 
@@ -64,7 +61,7 @@
 
 - **手机形态（< 900px）**：单列轮播、双列海报网格、底部胶囊导航；可安装为 PWA。
 - **笔记本形态（≥ 900px）**：首页头部单行排列（品牌 / 地区标签 / 搜索）、轮播两张并排、4～5 列海报网格、分类筛选自动换行、用户页双列面板；详情、搜索、数据源弹层变为居中对话框，播放器宽屏居中，底部导航变为悬浮胶囊。
-- **桌面软件（Windows）**：Electron 打包为便携版 `release/桃气TV-win32-x64/桃气TV.exe`，双击即用，无需安装 Node.js。菜单「视图」可在 **笔记本视图（Ctrl+1）** 与 **手机视图 390×844（Ctrl+2）** 之间一键切换；也可以用 `桃气TV.exe --phone` 直接以手机视图启动，在电脑上直接查看两种形态。
+- **桌面软件（Windows）**：Electron 打包为便携版 `release/ZWL-win32-x64/ZWL.exe`，双击即用，无需安装 Node.js。菜单「视图」可在 **笔记本视图（Ctrl+1）** 与 **手机视图 390×844（Ctrl+2）** 之间一键切换；也可以用 `ZWL.exe --phone` 直接以手机视图启动，在电脑上直接查看两种形态。
 - **手机访问**：把 `dist/` 部署到 GitHub Pages 等 HTTPS 静态站点后，用手机浏览器打开并「添加到主屏幕」；本地预览时运行 `npm run preview`，同一局域网手机访问 `http://<电脑IP>:4173`。
 
 ## 默认片源与电视剧过滤
@@ -104,10 +101,10 @@ npm run preview    # 预览生产包，默认 http://localhost:4173（监听 0.0
 
 ```bash
 npm run desktop       # 构建并以桌面窗口启动（开发调试用）
-npm run dist:desktop  # 构建并打包为 release/桃气TV-win32-x64/桃气TV.exe
+npm run dist:desktop  # 构建并打包为 release/ZWL-win32-x64/ZWL.exe
 ```
 
-打包产物为便携版文件夹 `release/桃气TV-win32-x64`，整个目录复制到其他 Windows 电脑即可运行；同目录下也会生成压缩包 `release/桃气TV-win32-x64.zip`，方便发送给他人。首次打包时若本地 `build/electron-cache/` 中没有对应的 Electron 运行时压缩包，会自动下载一次。
+打包产物为便携版文件夹 `release/ZWL-win32-x64`，整个目录复制到其他 Windows 电脑即可运行；同目录下也会生成压缩包 `release/ZWL-win32-x64.zip`，方便发送给他人。首次打包时若本地 `build/electron-cache/` 中没有对应的 Electron 运行时压缩包，会自动下载一次。
 
 ## 部署到 GitHub Pages
 
@@ -121,7 +118,7 @@ git init
 git branch -M main
 git remote add origin git@github.com:<用户名>/<仓库名>.git
 git add .
-git commit -m "feat: 桃气 TV"
+git commit -m "feat: ZWL"
 git push -u origin main
 ```
 
@@ -134,11 +131,11 @@ git push -u origin main
 ## 测试
 
 ```bash
-npm test          # Vitest：片库、视频映射与随机换剧、主题对比度、数据源解析、播放进度、默认片源快照、彩蛋 / 音色 / 音乐分类 / 换装 / 邮件双通道 / 数据库存储共 61 条
-npm run test:e2e  # Playwright：入口与游戏 / 记录 7 条 + 笔记本宽屏 2 条 + 手机视口与默认片源冒烟 9 条，共 18 条
+npm test          # Vitest：片库、视频映射与随机换剧、主题对比度、数据源解析、播放进度、默认片源快照、方言语料 / 音乐分类与搜索 / 卡通素材 / 数据库存储共 57 条
+npm run test:e2e  # Playwright：入口与音乐播放器 / 方言记录 6 条 + 笔记本宽屏 2 条 + 手机视口与默认片源冒烟 9 条，共 17 条
 ```
 
-首次运行端到端测试前需安装浏览器：`npx playwright install chromium`。端到端测试覆盖：粉蓝渐变入口选择页、游戏页语音 / 彩蛋告白 / 换装 / 环境反应 / 13 种音色切换、播放音乐先问歌名并按曲风换装跳舞、记录页天使娘与恶魔娘写内容发送到指定邮箱及失败兜底，写入后直接校验 IndexedDB `peachy-tv-db / records` 中的结构化记录、发送失败时仍先入库、未激活时的激活引导与重新发送（不重复写入）、配置 Web3Forms Access Key 后的快速直邮通道，以及刷新后数据库持久化、导出 JSON 文件、删除单条与清空全部记录；以及底部三个入口与下滑自动加载、分类筛选、刷新 / 换一批后展示不同剧情、搜索 → 详情 → 播放与继续观看、主题持久化与数据源添加校验，笔记本宽屏下的单行头部、五列网格、居中对话框与用户页双列布局，还有默认片源聚合快照下的首页推荐、详情来源、播放器加载、换一批与刷新换剧、用户页片源信息展示（移动端冒烟用例会拦截快照请求以验证演示片库回退路径）。
+首次运行端到端测试前需安装浏览器：`npx playwright install chromium`。端到端测试覆盖：粉蓝渐变入口选择页与 ZWL 连笔字标、音乐播放器默认播放列表与本地旋律兜底（切歌 / 暂停 / 音量记忆）、在线试听与搜索 / 快捷搜索（用本地 WAV 与模拟 iTunes 接口）、记录页 10 种方言切换 / 换一句 / 存入 IndexedDB 并校验数据库版本 2 与索引、页面不存在任何邮件相关元素、旧版 localStorage 记录自动迁移、刷新后数据库持久化、导出 JSON 文件（`zwl-dialect-*.json`）、删除单条与清空全部记录；以及底部三个入口与下滑自动加载、分类筛选、刷新 / 换一批后展示不同剧情、搜索 → 详情 → 播放与继续观看、主题持久化与数据源添加校验，笔记本宽屏下的单行头部、五列网格、居中对话框与用户页双列布局，还有默认片源聚合快照下的首页推荐、详情来源、播放器加载、换一批与刷新换剧、用户页片源信息展示（移动端冒烟用例会拦截快照请求以验证演示片库回退路径）。
 
 ## 添加数据源
 
@@ -182,14 +179,13 @@ JSON 片单每个条目的字段：
 
 所有数据仅保存在当前浏览器，不会上传：
 
-- **IndexedDB 数据库 `peachy-tv-db`（版本 1）**：数据表 `records` 保存记录页写下的心情，字段包括 `id / target / role / mood / content / createdAt / time / words / emailTo / emailStatus / channel / updatedAt`，带 `byCreatedAt / byTarget / byEmailStatus` 索引；支持新增、读取、更新邮件状态、删除单条、清空与导出 JSON 文件。浏览器不支持 IndexedDB 时自动退回 `localStorage`（键 `peachy.v1.records.db`）。
+- **IndexedDB 数据库 `peachy-tv-db`（版本 2）**：数据表 `records` 保存记录页写下的方言骂人句子，字段包括 `id / target / role / style / dialectId / dialect / content / createdAt / time / words / updatedAt`，带 `byCreatedAt / byTarget / byDialect` 索引（升级时自动移除旧的 `byEmailStatus` 索引）；支持新增、读取、更新、删除单条、清空与导出 JSON 文件。浏览器不支持 IndexedDB 时自动退回 `localStorage`（键 `peachy.v1.records.db`）。
 - `peachy.v1.settings`：主题、外观、自动连播等设置
 - `peachy.v1.favorites`：追剧列表
 - `peachy.v1.progress`：观看进度
 - `peachy.v1.sources`：自定义数据源
-- `peachy.v1.game`：桃气小伴的发型、服装、鞋子、环境、音色与连续聆听设置
-- `peachy.v1.mail`：记录页的 Web3Forms Access Key（若已配置）
-- `peachy.v1.records`：旧版本记录页的最近心情列表，首次打开记录页时会自动迁移进 IndexedDB 并移除
+- `peachy.v1.music`：音乐播放器音量设置（`{ volume: 0 ~ 1 }`）
+- `peachy.v1.records`：旧版本记录页的最近记录，首次打开记录页时会自动迁移进 IndexedDB（补全为默认方言「四川话」）并移除；原 `peachy.v1.game`、`peachy.v1.mail` 键已不再使用
 
 ## PWA
 
@@ -221,28 +217,26 @@ public/
   videos/                 10 段本地示例短片（离线回退用，约 22 MB）
 src/
   App.jsx                 页面切换、入口选择、全局状态、默认片源加载与弹层
-  components/             EntryScreen / Home / HeroCarousel / Category / Profile
+  components/             EntryScreen / ZwlLogo（连笔字标）/ Home / HeroCarousel / Category / Profile
                           SearchOverlay / Detail / Player / SourceSheet / ShowCard / Poster
-  components/game/        GameApp（游戏首页 / 换装 / 设置）、RecordApp（记录页）
-                          CartoonCharacter（SVG 卡通形象与动作）、EnvironmentScene（7 个场景）
-  data/companion.js       发型、服装、鞋子、环境、点击反应与默认设置
-  data/easterEggs.js      50 个语音彩蛋与触发词匹配
+  components/music/       MusicPlayer（音乐播放器：播放列表、在线试听、搜索、音量与本地旋律兜底）
+  components/game/        RecordApp（记录页：方言骂人 + 数据库）、CartoonCharacter（天使娘 / 恶魔娘 SVG 形象）
+  data/companion.js       记录页卡通形象使用的发型与服装素材
+  data/dialects.js        10 种方言 × 绵里藏针 / 火力全开 语料与随机取句
   data/live.js            读取默认片源快照、校验、去重与地区分组
   data/catalog.js         分类体系、演示片库、选集与筛选
   data/art.js             插画风 SVG 海报与横版背景生成
   hooks/usePersistentState.js
   lib/theme.js            配色生成与对比度校验
-  lib/voice.js            13 种音色、语音合成 / 识别、音乐分类与 iTunes 试听
-  lib/records.js          记录页邮件发送（FormSubmit / Web3Forms 双通道、激活引导与 mailto 兜底）
-  lib/recordDb.js         记录页数据库层（IndexedDB peachy-tv-db / records 的增删改查、旧数据迁移与文件导出）
+  lib/music.js            音乐分类、默认曲目、iTunes 搜索与 Web Audio 本地旋律合成
+  lib/recordDb.js         记录页数据库层（IndexedDB peachy-tv-db v2 / records 的增删改查、旧数据迁移与文件导出）
   lib/sources.js          数据源识别、解析与连接
   lib/progress.js         进度合并与继续观看列表
   lib/storage.js          localStorage 安全读写
-  styles/index.css        设计系统与全部页面样式（含入口页 / 游戏 / 记录）
-彩蛋清单.md               50 个彩蛋审核清单（与 easterEggs.js 对应）
+  styles/index.css        设计系统与全部页面样式（含入口页 / 音乐播放器 / 方言记录）
 tests/
-  *.test.js               Vitest 单元测试（含 live.test.js 快照校验与 companion.test.js 新功能测试）
-  e2e/companion.spec.js   Playwright 入口 / 游戏 / 彩蛋 / 音乐 / 记录测试
+  *.test.js               Vitest 单元测试（含 live.test.js 快照校验与 companion.test.js 方言 / 音乐 / 数据库测试）
+  e2e/companion.spec.js   Playwright 入口 / ZWL 字标 / 音乐播放器 / 方言记录与数据库测试
   e2e/smoke.spec.js       Playwright 手机视口端到端测试
   e2e/desktop.spec.js     Playwright 笔记本宽屏布局测试
 ```

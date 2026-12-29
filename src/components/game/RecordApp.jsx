@@ -5,21 +5,17 @@ import {
   Check,
   Database,
   Download,
-  ExternalLink,
   Flame,
   Heart,
-  KeyRound,
   LoaderCircle,
-  Mail,
+  MessagesSquare,
   RefreshCw,
-  Send,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import CartoonCharacter from './CartoonCharacter';
-import { usePersistentState } from '../../hooks/usePersistentState';
-import { STORAGE_KEYS } from '../../lib/theme';
+import ZwlLogo from '../ZwlLogo';
+import { DIALECTS, getDialect, pickDialectLine } from '../../data/dialects';
 import {
   RECORD_DB_NAME,
   RECORD_STORE_NAME,
@@ -27,29 +23,16 @@ import {
   clearRecords,
   deleteRecord,
   downloadRecordsFile,
-  getEmailStatusLabel,
   listRecords,
   saveRecord,
-  updateRecord,
 } from '../../lib/recordDb';
-import {
-  RECORD_EMAIL,
-  RECORD_TARGETS,
-  buildMailtoLink,
-  buildRecordText,
-  getRecordTarget,
-  sendRecordEmail,
-} from '../../lib/records';
-
-const WEB3FORMS_SITE = 'https://web3forms.com/';
-const MAIL163_URL = 'https://mail.163.com/';
 
 const CHARACTERS = [
   {
     id: 'angel',
     name: '天使娘',
-    mood: '心情好',
-    badge: '好心情',
+    badge: '绵里藏针',
+    tone: '阴阳怪气',
     icon: Heart,
     hair: 'curly',
     outfit: 'angelGown',
@@ -57,17 +40,19 @@ const CHARACTERS = [
     accessory: 'angel',
     idleExpression: 'happy',
     idleAction: 'float',
-    idleLine: '今天有什么开心的小事呀？说给我听，我帮你存进数据库再寄出去～',
+    idleLine: '笑眯眯地怼人最扎心啦～选个方言，我替你阴阳两句？',
     clickExpression: 'love',
     clickAction: 'heart',
-    clickLine: '嘿嘿，被摸头啦～把好心情写下来吧！',
-    sentLine: '好心情已经存进数据库并寄到邮箱啦，愿快乐一直陪着你～',
+    clickLine: '嘿嘿，别戳啦～想听哪里的方言骂人？',
+    savedLine: '嘿嘿，这句已经存进数据库啦，想翻旧账随时来看～',
+    prompt: '笑眯眯地损人，软刀子最扎心～',
+    placeholder: '选个方言，让天使娘来一句阴阳怪气的～',
   },
   {
     id: 'demon',
     name: '恶魔娘',
-    mood: '心情不好',
-    badge: '坏心情',
+    badge: '火力全开',
+    tone: '毒舌开骂',
     icon: Flame,
     hair: 'long',
     outfit: 'demonGown',
@@ -75,26 +60,19 @@ const CHARACTERS = [
     accessory: 'demon',
     idleExpression: 'angry',
     idleAction: 'idle',
-    idleLine: '哼，谁惹你不开心了？尽管向我吐槽，我帮你存进数据库再寄出去！',
+    idleLine: '哼，谁惹你不开心了？报上方言，我替你骂回去！',
     clickExpression: 'surprised',
     clickAction: 'stomp',
-    clickLine: '喂喂，别戳我啦！有气就写下来，我替你出气！',
-    sentLine: '哼哼，坏心情已经存进数据库并打包寄走啦，现在有没有舒服一点？',
+    clickLine: '喂喂，别戳我啦！要骂谁？先选方言！',
+    savedLine: '哼哼，火力全开的一句已经存进数据库啦！',
+    prompt: '方言火力拉满，专治各种不服～',
+    placeholder: '选个方言，让恶魔娘替你痛快开骂～',
   },
 ];
-
-function sanitizeMail(value) {
-  const key =
-    value && typeof value === 'object' && typeof value.web3formsKey === 'string'
-      ? value.web3formsKey.trim().slice(0, 120)
-      : '';
-  return { web3formsKey: key };
-}
 
 export default function RecordApp({ onBack }) {
   const [history, setHistory] = useState([]);
   const [dbState, setDbState] = useState('loading');
-  const [mail, setMail] = usePersistentState(STORAGE_KEYS.mail, { web3formsKey: '' }, sanitizeMail);
   const [bubbles, setBubbles] = useState(() => ({
     angel: CHARACTERS[0].idleLine,
     demon: CHARACTERS[1].idleLine,
@@ -104,25 +82,18 @@ export default function RecordApp({ onBack }) {
     demon: { expression: 'angry', action: 'idle', key: 0 },
   }));
   const [activeId, setActiveId] = useState(null);
+  const [dialectId, setDialectId] = useState(DIALECTS[0].id);
   const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
-  const [savedId, setSavedId] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
-  const [mailto, setMailto] = useState('');
-  const [activationNeeded, setActivationNeeded] = useState(false);
-  const [showMailSetup, setShowMailSetup] = useState(false);
-  const [keyDraft, setKeyDraft] = useState('');
-  const [copied, setCopied] = useState(false);
   const timersRef = useRef({});
-  const copyTimerRef = useRef(null);
 
-  const activeTarget = activeId ? getRecordTarget(activeId) : null;
   const activeMeta = useMemo(
     () => CHARACTERS.find((item) => item.id === activeId) || null,
     [activeId],
   );
-  const hasMailKey = Boolean(mail.web3formsKey);
+  const activeDialect = useMemo(() => getDialect(dialectId), [dialectId]);
 
   const refreshHistory = useCallback(async () => {
     const records = await listRecords();
@@ -152,7 +123,6 @@ export default function RecordApp({ onBack }) {
   useEffect(
     () => () => {
       Object.values(timersRef.current).forEach((timer) => clearTimeout(timer));
-      clearTimeout(copyTimerRef.current);
     },
     [],
   );
@@ -180,159 +150,67 @@ export default function RecordApp({ onBack }) {
       setBubbles((prev) => ({ ...prev, [id]: meta.clickLine }));
       setPose(id, meta.clickExpression, meta.clickAction);
       setActiveId(id);
-      setDraft('');
+      setDraft(pickDialectLine({ dialectId, target: id }));
       setError('');
-      setMailto('');
-      setActivationNeeded(false);
-      setSent(false);
-      setSending(false);
-      setSavedId('');
+      setSaved(false);
+      setSaving(false);
     },
-    [setPose],
+    [dialectId, setPose],
   );
 
   const closeSheet = useCallback(() => {
-    if (sending) return;
+    if (saving) return;
     setActiveId(null);
     setError('');
-    setMailto('');
-    setActivationNeeded(false);
-    setSent(false);
-    setSavedId('');
-  }, [sending]);
+    setSaved(false);
+  }, [saving]);
+
+  const selectDialect = (nextId) => {
+    if (!activeId) return;
+    setDialectId(nextId);
+    setDraft(pickDialectLine({ dialectId: nextId, target: activeId }));
+    setError('');
+  };
+
+  const refreshLine = () => {
+    if (!activeId) return;
+    setDraft(pickDialectLine({ dialectId, target: activeId, previous: draft.trim() }));
+    setError('');
+  };
 
   const submitRecord = async () => {
-    if (!activeId || sending) return;
+    if (!activeId || saving) return;
     const content = draft.trim();
     if (!content) {
-      setError('先写点什么再发送吧～');
+      setError('先写一句再存进数据库吧～');
       return;
     }
-    setSending(true);
+    setSaving(true);
     setError('');
-    setMailto('');
-    setActivationNeeded(false);
-
-    const meta = CHARACTERS.find((item) => item.id === activeId);
-    const channel = hasMailKey ? 'web3forms' : 'formsubmit';
-    let entry = null;
-    let saveError = '';
-
-    // 先写入数据库，再发送邮件；即使邮件失败，写好的内容也已经保存
     try {
-      if (savedId) {
-        entry = await updateRecord(savedId, { content, channel, emailStatus: 'pending' });
-      }
-      if (!entry) {
-        entry = await saveRecord(
-          buildRecordEntry({ target: activeId, content, channel, emailStatus: 'pending' }),
-        );
-        setSavedId(entry.id);
-      }
+      await saveRecord(buildRecordEntry({ target: activeId, content, dialectId }));
       await refreshHistory();
-    } catch (err) {
-      saveError = err?.message || '存入数据库失败';
-    }
-
-    const result = await sendRecordEmail({
-      target: activeId,
-      content,
-      accessKey: mail.web3formsKey,
-    });
-
-    if (entry) {
-      try {
-        const emailStatus = result.ok
-          ? 'sent'
-          : result.activationRequired
-            ? 'activation'
-            : 'failed';
-        await updateRecord(entry.id, {
-          emailStatus,
-          channel: result.channel || channel,
-        });
-        await refreshHistory();
-      } catch {
-        // 邮件状态更新失败不影响已经存入数据库的记录
-      }
-    }
-
-    setSending(false);
-    if (result.ok) {
-      setSent(true);
-      setBubbles((prev) => ({ ...prev, [activeId]: meta?.sentLine || '已经寄出去啦～' }));
+      setSaved(true);
+      const meta = CHARACTERS.find((item) => item.id === activeId);
+      setBubbles((prev) => ({ ...prev, [activeId]: meta?.savedLine || '已经存进数据库啦～' }));
       setPose(activeId, meta?.clickExpression || 'happy', meta?.clickAction || 'heart');
-    } else {
-      setError(
-        saveError
-          ? `${result.error || '发送失败，请稍后再试'}（${saveError}）`
-          : result.error || '发送失败，请稍后再试',
-      );
-      setActivationNeeded(Boolean(result.activationRequired));
-      setMailto(buildMailtoLink({ target: activeId, content }));
-      setBubbles((prev) => ({
-        ...prev,
-        [activeId]: result.activationRequired
-          ? entry
-            ? '内容已经存进数据库啦～还差一步：请到 163 邮箱点击激活邮件，然后再重新发送哦'
-            : '还差一步：请到 163 邮箱点击激活邮件，然后再重新发送哦～'
-          : entry
-            ? '呜…邮件没有直接寄出，但内容已经存进数据库啦，可以点下面的按钮用邮箱客户端发出哦'
-            : '呜…直接发送没有成功，可以点下面的按钮用邮箱客户端发出哦',
-      }));
+    } catch (err) {
+      setError(err?.message || '存入数据库失败，请稍后再试');
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleSend = (event) => {
+  const handleSubmit = (event) => {
     event.preventDefault();
     submitRecord();
   };
 
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard?.writeText(RECORD_EMAIL);
-      setCopied(true);
-      clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // 忽略剪贴板不可用
-    }
-  };
-
-  const handleOpen163 = async () => {
-    if (activeTarget) {
-      try {
-        await navigator.clipboard?.writeText(
-          buildRecordText({ target: activeTarget.id, content: draft }),
-        );
-      } catch {
-        // 忽略剪贴板不可用
-      }
-    }
-    window.open(MAIL163_URL, '_blank', 'noopener,noreferrer');
-  };
-
-  const toggleMailSetup = () => {
-    setKeyDraft(mail.web3formsKey);
-    setShowMailSetup((prev) => !prev);
-  };
-
-  const handleSaveKey = (event) => {
-    event.preventDefault();
-    const key = keyDraft.trim();
-    setMail({ web3formsKey: key });
-    setShowMailSetup(false);
-    setBubbles((prev) => ({
-      ...prev,
-      angel: key
-        ? 'Web3Forms 快速通道已开启，现在发送会直接到达邮箱啦～'
-        : prev.angel,
-    }));
-  };
-
-  const handleClearKey = () => {
-    setKeyDraft('');
-    setMail({ web3formsKey: '' });
+  const handleAgain = () => {
+    if (!activeId) return;
+    setSaved(false);
+    setError('');
+    setDraft(pickDialectLine({ dialectId, target: activeId }));
   };
 
   const handleDelete = async (id) => {
@@ -349,7 +227,7 @@ export default function RecordApp({ onBack }) {
     const confirmed =
       typeof window === 'undefined' || typeof window.confirm !== 'function'
         ? true
-        : window.confirm('确定清空数据库里的全部记录吗？此操作不能恢复。');
+        : window.confirm('确定清空数据库里的全部方言记录吗？此操作不能恢复。');
     if (!confirmed) return;
     try {
       await clearRecords();
@@ -364,7 +242,7 @@ export default function RecordApp({ onBack }) {
     downloadRecordsFile(history, 'json');
     setBubbles((prev) => ({
       ...prev,
-      angel: `已把 ${history.length} 条记录导出成文件，可以在下载目录查看～`,
+      angel: `已把 ${history.length} 条方言记录导出成文件，可以在下载目录查看～`,
     }));
   };
 
@@ -376,14 +254,11 @@ export default function RecordApp({ onBack }) {
           <span>返回</span>
         </button>
         <div className="game-brand">
-          <span className="game-brand__mark" aria-hidden="true">
-            <Sparkles size={15} />
-          </span>
-          <strong>心情信箱</strong>
+          <ZwlLogo className="game-brand__logo" decorative />
         </div>
         <span
-          className="record-mail-chip"
-          title={`记录会存入 IndexedDB 数据库并寄到 ${RECORD_EMAIL}`}
+          className="record-db-chip"
+          title={`记录保存在 IndexedDB 数据库 ${RECORD_DB_NAME}`}
         >
           <Database size={14} aria-hidden="true" />
           <span>数据库</span>
@@ -391,96 +266,28 @@ export default function RecordApp({ onBack }) {
       </header>
 
       <main className="record-main">
-        <section className="record-intro" aria-label="心情信箱说明">
-          <p className="record-kicker">PEACHY DIARY · DATABASE</p>
-          <h1>今天的心情，交给谁保管？</h1>
-          <p>点一下卡通形象，写下想说的话；内容会存入数据库，并寄到 {RECORD_EMAIL}</p>
+        <section className="record-intro" aria-label="方言骂人说明">
+          <p className="record-kicker">ZWL ROAST · DATABASE</p>
+          <h1>今天想用哪句方言骂人？</h1>
+          <p>
+            选一种方言，让天使娘或恶魔娘替你开骂；写好的句子会存进数据库，想翻旧账随时来看。
+          </p>
         </section>
 
-        <section
-          className={`record-channel ${hasMailKey ? 'is-ready' : ''}`}
-          aria-label="邮件通道设置"
-          data-channel={hasMailKey ? 'web3forms' : 'formsubmit'}
-        >
-          <div className="record-channel__status">
-            <span className="record-channel__icon" aria-hidden="true">
-              <Mail size={16} />
-            </span>
-            <div className="record-channel__text">
-              <strong>{hasMailKey ? 'Web3Forms 直邮通道已开启' : '默认邮件通道：FormSubmit'}</strong>
-              <span>
-                {hasMailKey
-                  ? `发送后会直接寄到 ${RECORD_EMAIL}，通常几秒内完成。`
-                  : '首次使用需在 163 邮箱点一次激活邮件；若觉得慢，可配置更快的 Web3Forms 通道。'}
-              </span>
-            </div>
-            <button type="button" className="record-channel__toggle" onClick={toggleMailSetup}>
-              {showMailSetup ? '收起' : '设置'}
-            </button>
-          </div>
-
-          {showMailSetup ? (
-            <div className="record-channel__setup">
-              <p className="record-channel__lead">
-                <KeyRound size={14} aria-hidden="true" /> 推荐：开启 Web3Forms 通道（发送更快、更稳定）
-              </p>
-              <ol className="record-channel__steps">
-                <li>
-                  打开{' '}
-                  <a href={WEB3FORMS_SITE} target="_blank" rel="noreferrer">
-                    web3forms.com <ExternalLink size={11} aria-hidden="true" />
-                  </a>
-                  ，输入邮箱 <b>{RECORD_EMAIL}</b>
-                </li>
-                <li>到 163 邮箱查收 Web3Forms 发来的邮件，复制里面的 Access Key</li>
-                <li>把 Access Key 粘贴到下面并保存（只保存在本机浏览器）</li>
-              </ol>
-              <form className="record-channel__form" onSubmit={handleSaveKey}>
-                <label className="sr-only" htmlFor="record-mail-key">
-                  Web3Forms Access Key
-                </label>
-                <input
-                  id="record-mail-key"
-                  type="text"
-                  value={keyDraft}
-                  onChange={(event) => setKeyDraft(event.target.value)}
-                  placeholder="粘贴 Web3Forms Access Key（形如 xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx）"
-                  maxLength={120}
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-                <button type="submit" className="record-primary record-primary--small" disabled={!keyDraft.trim()}>
-                  保存
-                </button>
-              </form>
-              <div className="record-channel__actions">
-                <a className="record-channel__link" href={MAIL163_URL} target="_blank" rel="noreferrer">
-                  <Mail size={13} aria-hidden="true" /> 打开 163 邮箱
-                </a>
-                {hasMailKey ? (
-                  <button type="button" className="record-channel__clear" onClick={handleClearKey}>
-                    清除通道
-                  </button>
-                ) : null}
-              </div>
-              <p className="record-channel__note">
-                未配置 Access Key 时仍使用 FormSubmit：第一次发送后请到 163 邮箱（含垃圾邮件）点击
-                FormSubmit 的「ACTIVATE FORM」激活邮件，之后即可正常收信。
-              </p>
-            </div>
-          ) : null}
-        </section>
+        <p className="record-disclaimer">
+          <MessagesSquare size={13} aria-hidden="true" />
+          纯属搞笑吐槽，不针对具体的人，也别往心里去哦～
+        </p>
 
         <div className="record-duo">
           {CHARACTERS.map((meta) => {
             const pose = poses[meta.id];
             const Icon = meta.icon;
-            const info = RECORD_TARGETS[meta.id];
             return (
               <section
                 key={meta.id}
                 className={`record-card record-card--${meta.id}`}
-                aria-label={`${meta.name} · ${meta.mood}`}
+                aria-label={`${meta.name} · ${meta.badge}`}
                 data-target={meta.id}
               >
                 <div className="record-card__head">
@@ -503,17 +310,17 @@ export default function RecordApp({ onBack }) {
                     action={pose.action}
                     actionKey={pose.key}
                     onClick={() => openSheet(meta.id)}
-                    ariaLabel={`点击${meta.name}写下${meta.mood}`}
+                    ariaLabel={`点击${meta.name}用方言骂人`}
                   />
                 </div>
-                <p className="record-card__hint">{info.hint}</p>
+                <p className="record-card__hint">{meta.prompt}</p>
                 <button
                   type="button"
                   className={`record-write-btn record-write-btn--${meta.id}`}
                   onClick={() => openSheet(meta.id)}
                 >
-                  <Mail size={15} aria-hidden="true" />
-                  写一封给{meta.name}
+                  <MessagesSquare size={15} aria-hidden="true" />
+                  让{meta.name}开骂
                 </button>
               </section>
             );
@@ -522,13 +329,13 @@ export default function RecordApp({ onBack }) {
 
         <section
           className="record-history"
-          aria-label="数据库中的记录"
+          aria-label="数据库里的方言记录"
           data-db-state={dbState}
           data-testid="record-db"
         >
           <div className="record-history__head">
             <h2>
-              <Database size={15} aria-hidden="true" /> 数据库里的心情
+              <Database size={15} aria-hidden="true" /> 数据库里的方言记录
             </h2>
             <span>{history.length} 条</span>
           </div>
@@ -566,25 +373,25 @@ export default function RecordApp({ onBack }) {
                     key={item.id}
                     className={`record-history__item record-history__item--${item.target}`}
                     data-record-id={item.id}
-                    data-email-status={item.emailStatus}
+                    data-dialect={item.dialectId}
                   >
                     <div className="record-history__meta">
-                      <strong>{meta.name}</strong>
+                      <span className="record-history__who">
+                        <strong>{meta.name}</strong>
+                        <em>{item.dialect}</em>
+                      </span>
                       <span>{item.time}</span>
                     </div>
                     <p>{item.content}</p>
                     <div className="record-history__foot">
-                      <span
-                        className={`record-history__tag record-history__tag--${item.emailStatus}`}
-                      >
-                        <Database size={11} aria-hidden="true" /> 已存入数据库 ·{' '}
-                        {getEmailStatusLabel(item.emailStatus)}
+                      <span className="record-history__tag">
+                        <Database size={11} aria-hidden="true" /> 已存入数据库 · {item.style}
                       </span>
                       <button
                         type="button"
                         className="record-history__delete"
                         onClick={() => handleDelete(item.id)}
-                        aria-label={`删除这条${meta.name}记录`}
+                        aria-label={`删除这条${meta.name}的方言记录`}
                       >
                         <Trash2 size={12} aria-hidden="true" /> 删除
                       </button>
@@ -597,16 +404,16 @@ export default function RecordApp({ onBack }) {
             <p className="record-history__empty">
               {dbState === 'loading'
                 ? '正在读取数据库…'
-                : '数据库里还没有记录，写下的第一句话会存进这里～'}
+                : '数据库里还没有方言记录，让天使娘或恶魔娘骂一句试试～'}
             </p>
           )}
         </section>
       </main>
 
-      {activeTarget && activeMeta ? (
+      {activeMeta ? (
         <div className="record-overlay" role="presentation" onClick={closeSheet}>
           <div
-            className={`record-sheet record-sheet--${activeTarget.id}`}
+            className={`record-sheet record-sheet--${activeMeta.id}`}
             role="dialog"
             aria-modal="true"
             aria-labelledby="record-sheet-title"
@@ -614,154 +421,132 @@ export default function RecordApp({ onBack }) {
           >
             <div className="record-sheet__head">
               <div>
-                <p className="record-sheet__kicker">{activeMeta.badge}</p>
-                <h2 id="record-sheet-title">写给{activeMeta.name}</h2>
+                <p className="record-sheet__kicker">
+                  {activeMeta.badge} · {activeMeta.tone}
+                </p>
+                <h2 id="record-sheet-title">找{activeMeta.name}方言骂人</h2>
               </div>
               <button
                 type="button"
                 className="record-sheet__close"
                 onClick={closeSheet}
                 aria-label="关闭输入页"
-                disabled={sending}
+                disabled={saving}
               >
                 <X size={18} />
               </button>
             </div>
 
-            {sent ? (
-              <div className="record-sent" role="status" aria-live="polite">
+            {saved ? (
+              <div className="record-sent record-saved" role="status" aria-live="polite">
                 <span className="record-sent__icon" aria-hidden="true">
                   <Check size={26} strokeWidth={3} />
                 </span>
-                <h3>已经寄出去啦！</h3>
+                <h3>已经存入数据库啦！</h3>
                 <p>
-                  {activeTarget.name}把这份{activeTarget.mood}发送到了
-                  <strong> {RECORD_EMAIL}</strong>
+                  {activeMeta.name}用「{activeDialect.name}」骂了一句，已经保存到数据库。
                 </p>
+                <p className="record-saved__quote">「{draft.trim()}」</p>
                 <div className="record-sent__db">
-                  <Database size={13} aria-hidden="true" /> 已存入数据库，可在下方「数据库里的心情」查看
+                  <Database size={13} aria-hidden="true" /> IndexedDB · {RECORD_DB_NAME} /{' '}
+                  {RECORD_STORE_NAME}
                 </div>
-                <button type="button" className="record-primary" onClick={closeSheet}>
-                  完成
-                </button>
+                <div className="record-sent__actions">
+                  <button type="button" className="record-ghost" onClick={handleAgain}>
+                    再来一句
+                  </button>
+                  <button type="button" className="record-primary" onClick={closeSheet}>
+                    完成
+                  </button>
+                </div>
               </div>
             ) : (
-              <form className="record-form" onSubmit={handleSend}>
-                <p className="record-sheet__hint">{activeTarget.hint}</p>
+              <form className="record-form" onSubmit={handleSubmit}>
+                <p className="record-sheet__hint">
+                  {activeMeta.prompt} 挑个方言，不满意就点「换一句」或者直接改字。
+                </p>
+
+                <div className="dialect-section">
+                  <span className="dialect-section__label">
+                    选择方言 <b>{DIALECTS.length}</b> 种
+                  </span>
+                  <div className="dialect-chips" role="radiogroup" aria-label="选择方言">
+                    {DIALECTS.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={item.id === dialectId}
+                        className={`dialect-chip ${item.id === dialectId ? 'is-active' : ''}`}
+                        style={{ '--dialect-color': item.color }}
+                        onClick={() => selectDialect(item.id)}
+                      >
+                        {item.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="record-form__meta">
+                  <span>
+                    {activeDialect.name} · {activeDialect.hint}
+                  </span>
+                  <span>{draft.trim().length} / 600</span>
+                </div>
                 <label className="sr-only" htmlFor="record-input">
-                  写下想说的话
+                  写下想骂的方言
                 </label>
                 <textarea
                   id="record-input"
                   className="record-textarea"
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}
-                  placeholder={activeTarget.placeholder}
+                  placeholder={activeMeta.placeholder}
                   maxLength={600}
-                  rows={5}
-                  disabled={sending}
+                  rows={4}
+                  disabled={saving}
                   autoFocus
                 />
-                <div className="record-form__meta">
-                  <span>{draft.trim().length} / 600</span>
-                  <span>将存入数据库并发送至 {RECORD_EMAIL}</span>
-                </div>
                 <div className="record-form__pills">
                   <span className="record-db-pill">
                     <Database size={12} aria-hidden="true" /> 存入数据库 · IndexedDB
                   </span>
-                  <span className="record-channel-pill">
-                    <Mail size={12} aria-hidden="true" />
-                    {hasMailKey
-                      ? '发送通道：Web3Forms（快速直达）'
-                      : '发送通道：FormSubmit（默认，首次需激活）'}
+                  <span
+                    className="record-dialect-pill"
+                    style={{ '--dialect-color': activeDialect.color }}
+                  >
+                    <MessagesSquare size={12} aria-hidden="true" /> {activeDialect.name} ·{' '}
+                    {activeMeta.tone}
                   </span>
+                  <button
+                    type="button"
+                    className="record-refresh"
+                    onClick={refreshLine}
+                    disabled={saving}
+                  >
+                    <RefreshCw size={12} aria-hidden="true" /> 换一句
+                  </button>
                 </div>
 
-                {sending ? (
-                  <p className="record-sending-hint" role="status">
-                    <LoaderCircle size={14} className="spin" aria-hidden="true" />
-                    {hasMailKey
-                      ? '正在存入数据库并通过 Web3Forms 发送，请稍候…'
-                      : '正在存入数据库并通过 FormSubmit 发送，默认通道可能需要 10–60 秒，请勿关闭页面或重复点击…'}
-                  </p>
-                ) : null}
-
-                {activationNeeded ? (
-                  <div className="record-activation" role="alert">
-                    <strong>还差一步：激活收件邮箱（只需一次）</strong>
-                    <ol>
-                      <li>
-                        打开 <b>{RECORD_EMAIL}</b> 收件箱（也要看垃圾邮件 / 订阅邮件）
-                      </li>
-                      <li>找到 FormSubmit 发来的「Action Required: Activate FormSubmit」邮件</li>
-                      <li>点击邮件里的「ACTIVATE FORM」按钮完成激活</li>
-                      <li>回到这里点下面的「我已激活，重新发送」</li>
-                    </ol>
-                    <div className="record-activation__actions">
-                      <a className="record-mailto" href={MAIL163_URL} target="_blank" rel="noreferrer">
-                        <Mail size={14} aria-hidden="true" /> 打开 163 邮箱查收
-                      </a>
-                      <button
-                        type="button"
-                        className="record-copy record-copy--accent"
-                        onClick={submitRecord}
-                        disabled={sending}
-                      >
-                        <RefreshCw size={13} aria-hidden="true" /> 我已激活，重新发送
-                      </button>
-                    </div>
-                    <button type="button" className="record-copy" onClick={handleOpen163}>
-                      复制内容并打开 163 邮箱手动发送
-                    </button>
-                  </div>
-                ) : error ? (
+                {error ? (
                   <p className="record-error" role="alert">
                     <AlertCircle size={15} aria-hidden="true" />
                     {error}
                   </p>
                 ) : null}
 
-                {savedId && (error || activationNeeded) ? (
-                  <p className="record-saved-note" role="status">
-                    <Database size={12} aria-hidden="true" /> 内容已先存入数据库，不会丢失。
-                  </p>
-                ) : null}
-
-                {mailto && !sent ? (
-                  <div className="record-fallback">
-                    <a className="record-mailto" href={mailto}>
-                      <Mail size={15} aria-hidden="true" />
-                      用邮箱客户端发送到 {RECORD_EMAIL}
-                    </a>
-                    <div className="record-fallback__row">
-                      <button type="button" className="record-copy" onClick={handleOpen163}>
-                        复制内容并打开 163 邮箱
-                      </button>
-                      <button type="button" className="record-copy" onClick={handleCopy}>
-                        {copied ? '已复制邮箱地址' : '复制邮箱地址'}
-                      </button>
-                    </div>
-                    {!hasMailKey ? (
-                      <p className="record-fallback__tip">
-                        提示：在记录页「邮件通道设置」中保存 Web3Forms Access Key 后，可直接快速寄到邮箱。
-                      </p>
-                    ) : null}
-                  </div>
-                ) : null}
-
                 <div className="record-form__actions">
-                  <button type="button" className="record-ghost" onClick={closeSheet} disabled={sending}>
+                  <button type="button" className="record-ghost" onClick={closeSheet} disabled={saving}>
                     取消
                   </button>
-                  <button type="submit" className="record-primary" disabled={sending || !draft.trim()}>
-                    {sending ? (
+                  <button type="submit" className="record-primary" disabled={saving || !draft.trim()}>
+                    {saving ? (
                       <>
-                        <LoaderCircle size={16} className="spin" aria-hidden="true" /> 发送中…
+                        <LoaderCircle size={16} className="spin" aria-hidden="true" /> 保存中…
                       </>
                     ) : (
                       <>
-                        <Send size={16} aria-hidden="true" /> 发送
+                        <Database size={16} aria-hidden="true" /> 存入数据库
                       </>
                     )}
                   </button>

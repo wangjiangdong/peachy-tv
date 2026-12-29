@@ -8,8 +8,9 @@ import Detail from './components/Detail';
 import Player from './components/Player';
 import SourceSheet from './components/SourceSheet';
 import EntryScreen from './components/EntryScreen';
-import GameApp from './components/game/GameApp';
+import MusicPlayer from './components/music/MusicPlayer';
 import RecordApp from './components/game/RecordApp';
+import ZwlLogo from './components/ZwlLogo';
 import { usePersistentState } from './hooks/usePersistentState';
 import {
   BUILTIN_SHOWS,
@@ -440,7 +441,7 @@ export default function App() {
   if (screen === 'game') {
     return (
       <div className="app app--immersive" {...rootProps}>
-        <GameApp onBack={handleBackToEntry} />
+        <MusicPlayer onBack={handleBackToEntry} />
       </div>
     );
   }
@@ -460,9 +461,7 @@ export default function App() {
           <span className="brand__mark" aria-hidden="true">
             <Flower2 size={20} strokeWidth={2.3} />
           </span>
-          <p className="boot-screen__brand">
-            桃气<em>TV</em>
-          </p>
+          <ZwlLogo className="boot-screen__zwl" />
           <p className="boot-screen__hint">
             <LoaderCircle size={16} className="spin" aria-hidden="true" />
             正在连接片源…

@@ -1,32 +1,24 @@
-// 桃气小伴 · 记录页：IndexedDB 数据库存储层
-// 数据库：peachy-tv-db（版本 1），数据表（对象仓库）：records
-// 主键：id；索引：byCreatedAt / byTarget / byEmailStatus
-// 每条记录都是一个结构化文档：角色、心情、正文、时间、字数、邮件状态、发送通道等。
+// ZWL · 方言骂人：IndexedDB 数据库存储层
+// 数据库：peachy-tv-db（版本 2），数据表（对象仓库）：records
+// 主键：id；索引：byCreatedAt / byTarget / byDialect
+// 每条记录都是一个结构化文档：角色、风格、方言、正文、时间、字数等，不再包含任何邮件字段。
 
 import { STORAGE_KEYS } from './theme';
-import { RECORD_EMAIL, getRecordTarget } from './records';
+import { DEFAULT_DIALECT_ID, DIALECTS, getDialect } from '../data/dialects';
 
 export const RECORD_DB_NAME = 'peachy-tv-db';
-export const RECORD_DB_VERSION = 1;
+export const RECORD_DB_VERSION = 2;
 export const RECORD_STORE_NAME = 'records';
 export const RECORD_FALLBACK_KEY = 'peachy.v1.records.db';
 export const RECORD_MAX_LENGTH = 600;
 
-const EMAIL_STATUSES = ['pending', 'sent', 'activation', 'failed'];
-const CHANNELS = ['web3forms', 'formsubmit', 'mailto', 'email', 'manual'];
-const memoryRecords = new Map();
-let dbPromise = null;
-
-const EMAIL_STATUS_LABELS = {
-  pending: '正在寄往邮箱',
-  sent: '已寄往邮箱',
-  activation: '邮件待激活',
-  failed: '邮件未寄出',
+const CHARACTER_STYLES = {
+  angel: { role: '天使娘', style: '绵里藏针' },
+  demon: { role: '恶魔娘', style: '火力全开' },
 };
 
-export function getEmailStatusLabel(status) {
-  return EMAIL_STATUS_LABELS[status] || '已存入数据库';
-}
+const memoryRecords = new Map();
+let dbPromise = null;
 
 function getStorage() {
   try {
@@ -57,6 +49,17 @@ function toIso(value) {
   return null;
 }
 
+function resolveDialect(raw) {
+  if (typeof raw.dialectId === 'string' && raw.dialectId) return getDialect(raw.dialectId);
+  if (typeof raw.dialect === 'string' && raw.dialect) {
+    const matched = DIALECTS.find(
+      (item) => item.id === raw.dialect || item.name === raw.dialect,
+    );
+    if (matched) return matched;
+  }
+  return getDialect(DEFAULT_DIALECT_ID);
+}
+
 export function createRecordId(time = new Date()) {
   const date = time instanceof Date && Number.isFinite(time.getTime()) ? time : new Date();
   const random = Math.random().toString(36).slice(2, 8).padEnd(6, '0');
@@ -70,19 +73,10 @@ export function sanitizeRecordEntry(raw) {
   if (!content) return null;
 
   const target = raw.target === 'demon' ? 'demon' : 'angel';
-  const info = getRecordTarget(target);
+  const character = CHARACTER_STYLES[target];
+  const dialect = resolveDialect(raw);
   const createdAt = toIso(raw.createdAt) || toIso(raw.time) || new Date().toISOString();
   const date = new Date(createdAt);
-  const rawChannel = raw.channel ?? raw.via;
-  const channel = CHANNELS.includes(rawChannel) ? rawChannel : 'formsubmit';
-
-  let emailStatus = 'pending';
-  if (EMAIL_STATUSES.includes(raw.emailStatus)) {
-    emailStatus = raw.emailStatus;
-  } else if (raw.via || channel === 'email' || channel === 'mailto') {
-    emailStatus = 'sent';
-  }
-
   const id =
     typeof raw.id === 'string' && raw.id.trim()
       ? raw.id.trim().slice(0, 96)
@@ -95,15 +89,14 @@ export function sanitizeRecordEntry(raw) {
   return {
     id,
     target,
-    role: info.name,
-    mood: info.mood,
+    role: character.role,
+    style: character.style,
+    dialectId: dialect.id,
+    dialect: dialect.name,
     content,
     createdAt: date.toISOString(),
     time,
     words: content.length,
-    emailTo: RECORD_EMAIL,
-    emailStatus,
-    channel,
     updatedAt: toIso(raw.updatedAt) || date.toISOString(),
   };
 }
@@ -111,9 +104,8 @@ export function sanitizeRecordEntry(raw) {
 export function buildRecordEntry({
   target,
   content,
+  dialectId = DEFAULT_DIALECT_ID,
   time = new Date(),
-  channel = 'formsubmit',
-  emailStatus = 'pending',
 } = {}) {
   const date =
     time instanceof Date && Number.isFinite(time.getTime())
@@ -122,11 +114,10 @@ export function buildRecordEntry({
   return sanitizeRecordEntry({
     id: createRecordId(date),
     target,
+    dialectId,
     content,
     createdAt: date.toISOString(),
     time: date.toLocaleString('zh-CN', { hour12: false }),
-    channel,
-    emailStatus,
   });
 }
 
@@ -186,8 +177,7 @@ function readLegacyRecords() {
           content: item?.content,
           time: item?.time,
           createdAt: item?.createdAt,
-          channel: item?.via,
-          emailStatus: 'sent',
+          dialectId: item?.dialectId,
           updatedAt: item?.updatedAt,
         }),
       )
@@ -218,11 +208,20 @@ function openDb() {
       }
       request.onupgradeneeded = () => {
         const db = request.result;
-        if (!db.objectStoreNames.contains(RECORD_STORE_NAME)) {
-          const store = db.createObjectStore(RECORD_STORE_NAME, { keyPath: 'id' });
+        const store = db.objectStoreNames.contains(RECORD_STORE_NAME)
+          ? request.transaction.objectStore(RECORD_STORE_NAME)
+          : db.createObjectStore(RECORD_STORE_NAME, { keyPath: 'id' });
+        if (!store.indexNames.contains('byCreatedAt')) {
           store.createIndex('byCreatedAt', 'createdAt', { unique: false });
+        }
+        if (!store.indexNames.contains('byTarget')) {
           store.createIndex('byTarget', 'target', { unique: false });
-          store.createIndex('byEmailStatus', 'emailStatus', { unique: false });
+        }
+        if (!store.indexNames.contains('byDialect')) {
+          store.createIndex('byDialect', 'dialect', { unique: false });
+        }
+        if (store.indexNames.contains('byEmailStatus')) {
+          store.deleteIndex('byEmailStatus');
         }
       };
       request.onsuccess = () => {
@@ -369,6 +368,11 @@ export async function clearRecords() {
     const { available } = await runDb('readwrite', (store) => store.clear());
     if (available) {
       memoryRecords.clear();
+      try {
+        getStorage()?.removeItem(RECORD_FALLBACK_KEY);
+      } catch {
+        // 忽略
+      }
       return true;
     }
   } catch {
@@ -386,7 +390,7 @@ export async function countRecords() {
 export function buildRecordsExport(records, now = new Date()) {
   const list = normalizeRecords(records);
   return {
-    app: '桃气 TV · 心情信箱',
+    app: 'ZWL · 方言骂人',
     database: RECORD_DB_NAME,
     table: RECORD_STORE_NAME,
     exportedAt: now.toISOString(),
@@ -401,16 +405,15 @@ export function exportRecordsAsJson(records, now = new Date()) {
 
 export function exportRecordsAsText(records) {
   const list = normalizeRecords(records);
-  if (!list.length) return '桃气 TV · 心情信箱\n（数据库里还没有记录）\n';
+  if (!list.length) return 'ZWL · 方言骂人\n（数据库里还没有记录）\n';
   const blocks = list.map((item, index) =>
     [
-      `#${list.length - index} ${item.role} · ${item.mood}`,
+      `#${list.length - index} ${item.role} · ${item.style} · ${item.dialect}`,
       `时间：${item.time}`,
-      `邮件状态：${getEmailStatusLabel(item.emailStatus)}`,
       `内容：${item.content}`,
     ].join('\n'),
   );
-  return `桃气 TV · 心情信箱（数据库 ${RECORD_DB_NAME} / ${RECORD_STORE_NAME}）\n\n${blocks.join('\n\n')}\n`;
+  return `ZWL · 方言骂人（数据库 ${RECORD_DB_NAME} / ${RECORD_STORE_NAME}）\n\n${blocks.join('\n\n')}\n`;
 }
 
 export function buildExportFilename(now = new Date(), format = 'json') {
@@ -419,7 +422,7 @@ export function buildExportFilename(now = new Date(), format = 'json') {
   const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(
     date.getHours(),
   )}${pad(date.getMinutes())}`;
-  return `peachy-records-${stamp}.${format === 'txt' ? 'txt' : 'json'}`;
+  return `zwl-dialect-${stamp}.${format === 'txt' ? 'txt' : 'json'}`;
 }
 
 export function downloadRecordsFile(records, format = 'json', now = new Date()) {

@@ -7,7 +7,7 @@ test.use({
   hasTouch: false,
 });
 
-test.describe('桃气 TV 笔记本宽屏布局', () => {
+test.describe('ZWL 笔记本宽屏布局', () => {
   async function openVideo(page) {
     await page.goto('/');
     await page.locator('.entry-choice--video').click();
