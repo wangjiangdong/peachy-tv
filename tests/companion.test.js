@@ -16,6 +16,8 @@ import {
 } from '../src/data/dialects';
 import {
   DEFAULT_RECOMMEND_TAGS,
+  HOT_CHART_PAGES,
+  HOT_CHART_QUERIES,
   HOT_CHART_QUERY,
   MUSIC_FEED_FILE,
   MUSIC_GENRES,
@@ -23,6 +25,7 @@ import {
   PLAYER_TRACKS,
   QUICK_SEARCHES,
   SYNTH_DURATION,
+  TOP_CHART_LIMIT,
   YAOHUD_API_KEY,
   YAOHUD_ENDPOINTS,
   buildYaohudUrl,
@@ -35,6 +38,7 @@ import {
   formatMusicTime,
   getGenre,
   getMusicTag,
+  hotChartTrackKey,
   loadMusicSnapshot,
   mergeRecentlyPlayed,
   normalizeMusicSnapshot,
@@ -386,6 +390,85 @@ describe('ZWL：音乐播放器工具', () => {
     expect(result.tracks.map((track) => track.rank)).toEqual([1, 2, 3, 4, 5]);
     expect(result.tracks[2].source).toBe('wy');
     expect(result.tracks[2].artwork).toBe('https://p1.music.126.net/wy.jpg');
+  });
+
+  it('fetchHotChart 支持按榜单分页拉取并在前 50 名截断', async () => {
+    const fetchImpl = async (requestUrl) => {
+      const url = new URL(String(requestUrl));
+      const msg = url.searchParams.get('msg') || '';
+      const source = url.pathname.endsWith('/kg')
+        ? 'kg'
+        : url.pathname.endsWith('/tidal')
+          ? 'tidal'
+          : 'wy';
+      if (source === 'wy') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            code: 200,
+            data: { name: `${msg}-网易云`, songname: '云村歌手', album: '' },
+          }),
+        };
+      }
+      const songs = Array.from({ length: 10 }, (_, index) => ({
+        n: index + 1,
+        name: `${msg}-${source}-${index + 1}`,
+        singer: '测试歌手',
+      }));
+      return { ok: true, status: 200, json: async () => ({ code: 200, data: { songs } }) };
+    };
+
+    expect(TOP_CHART_LIMIT).toBe(50);
+    expect(HOT_CHART_QUERIES[0]).toBe(HOT_CHART_QUERY);
+    expect(HOT_CHART_PAGES.length).toBeGreaterThan(1);
+
+    const all = await fetchHotChart({
+      fetchImpl,
+      queries: HOT_CHART_QUERIES,
+      limit: TOP_CHART_LIMIT,
+    });
+    expect(all.tracks).toHaveLength(50);
+    expect(all.tracks.map((track) => track.rank)).toEqual(
+      Array.from({ length: 50 }, (_, index) => index + 1),
+    );
+    expect(all.sources).toEqual({ kg: true, tidal: true, wy: true });
+
+    const first = await fetchHotChart({
+      fetchImpl,
+      queries: HOT_CHART_PAGES[0],
+      limit: TOP_CHART_LIMIT,
+    });
+    expect(first.tracks.length).toBeGreaterThan(0);
+    const second = await fetchHotChart({
+      fetchImpl,
+      queries: HOT_CHART_PAGES[1],
+      includeWy: false,
+      startRank: first.tracks.length + 1,
+      exclude: new Set(first.tracks.map((track) => hotChartTrackKey(track))),
+      limit: 50 - first.tracks.length,
+    });
+    expect(second.sources.wy).toBe(false);
+    expect(second.tracks.length).toBeGreaterThan(0);
+    expect(second.tracks[0].rank).toBe(first.tracks.length + 1);
+    expect(
+      second.tracks.some((track) =>
+        first.tracks.some((item) => hotChartTrackKey(item) === hotChartTrackKey(track)),
+      ),
+    ).toBe(false);
+  });
+
+  it('每周音乐快照的热歌榜最多保留前 50 名', () => {
+    const snapshot = normalizeMusicSnapshot({
+      hotChart: Array.from({ length: 60 }, (_, index) => ({
+        title: `榜单歌曲${index + 1}`,
+        artist: '测试歌手',
+        source: index % 2 ? 'tidal' : 'kg',
+      })),
+    });
+    expect(snapshot.hotChart).toHaveLength(50);
+    expect(snapshot.hotChart[49].rank).toBe(50);
+    expect(snapshot.hotChart[49].title).toBe('榜单歌曲50');
   });
 
   it('网易云接口按 n 逐首搜索并在播放地址解析时优先使用 musicurl', async () => {

@@ -61,6 +61,18 @@ export const MUSIC_SOURCES = {
 export const WY_SEARCH_LIMIT = 6;
 export const WY_HOT_LIMIT = 3;
 export const HOT_CHART_QUERY = '热歌榜';
+// TOP 排行榜最多展示前 50 名，前端每页展示 10 名，下滑时继续加载
+export const TOP_CHART_LIMIT = 50;
+export const TOP_CHART_PAGE_SIZE = 10;
+// 接口单个榜单只返回 10 余首，下滑加载更多时依次请求其他榜单并去重补足前 50 名
+export const HOT_CHART_PAGES = [
+  [HOT_CHART_QUERY],
+  ['飙升榜', '新歌榜'],
+  ['流行榜', '热播榜'],
+  ['抖音热歌', '网络热歌'],
+  ['TOP500', '古风榜'],
+];
+export const HOT_CHART_QUERIES = HOT_CHART_PAGES.flat();
 
 export const MUSIC_TAGS = {
   anime: { id: 'anime', label: '二次元', query: '二次元', color: '#A78BFA', emoji: '✨' },
@@ -352,38 +364,62 @@ function trackDedupeKey(track) {
   return `${normalizeKey(track.title)}|${normalizeKey(track.artist)}`;
 }
 
+export function hotChartTrackKey(track) {
+  return trackDedupeKey(track);
+}
+
 export async function fetchHotChart(options = {}) {
-  const [kgResult, tidalResult, wyResult] = await Promise.allSettled([
-    fetchMusicList('kg', HOT_CHART_QUERY, options),
-    fetchMusicList('tidal', HOT_CHART_QUERY, options),
-    fetchMusicList('wy', HOT_CHART_QUERY, { ...options, limit: WY_HOT_LIMIT }),
-  ]);
-  const kgTracks = kgResult.status === 'fulfilled' ? kgResult.value : [];
-  const tidalTracks = tidalResult.status === 'fulfilled' ? tidalResult.value : [];
-  const wyTracks = wyResult.status === 'fulfilled' ? wyResult.value : [];
-  if (!kgTracks.length && !tidalTracks.length && !wyTracks.length) {
-    const reason = kgResult.status === 'rejected' ? kgResult.reason : tidalResult.reason;
-    throw new Error(reason?.message || '热门榜单暂时无法获取');
-  }
-  const merged = [];
+  const queries =
+    Array.isArray(options.queries) && options.queries.length
+      ? options.queries.map((query) => String(query ?? '').trim()).filter(Boolean)
+      : [HOT_CHART_QUERY];
+  const includeWy = options.includeWy !== false && queries.includes(HOT_CHART_QUERY);
+  const limit = Math.max(1, Math.floor(Number(options.limit) || TOP_CHART_LIMIT));
+  const startRank = Math.max(1, Math.floor(Number(options.startRank) || 1));
+  const excluded =
+    options.exclude instanceof Set
+      ? options.exclude
+      : new Set(Array.isArray(options.exclude) ? options.exclude : []);
   const seen = new Set();
-  const max = Math.max(kgTracks.length, tidalTracks.length, wyTracks.length);
-  for (let i = 0; i < max; i += 1) {
-    for (const item of [kgTracks[i], tidalTracks[i], wyTracks[i]]) {
-      if (!item) continue;
-      const key = trackDedupeKey(item);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push({ ...item, rank: merged.length + 1 });
+  const merged = [];
+  const sources = { kg: false, tidal: false, wy: false };
+  let lastError = null;
+  for (const query of queries) {
+    if (merged.length >= limit) break;
+    const [kgResult, tidalResult, wyResult] = await Promise.allSettled([
+      fetchMusicList('kg', query, options),
+      fetchMusicList('tidal', query, options),
+      includeWy && query === HOT_CHART_QUERY
+        ? fetchMusicList('wy', query, { ...options, limit: WY_HOT_LIMIT })
+        : Promise.resolve([]),
+    ]);
+    const kgTracks = kgResult.status === 'fulfilled' ? kgResult.value : [];
+    const tidalTracks = tidalResult.status === 'fulfilled' ? tidalResult.value : [];
+    const wyTracks = wyResult.status === 'fulfilled' ? wyResult.value : [];
+    if (kgResult.status === 'rejected') lastError = lastError || kgResult.reason;
+    if (tidalResult.status === 'rejected') lastError = lastError || tidalResult.reason;
+    if (wyResult.status === 'rejected') lastError = lastError || wyResult.reason;
+    if (kgTracks.length) sources.kg = true;
+    if (tidalTracks.length) sources.tidal = true;
+    if (wyTracks.length) sources.wy = true;
+    const max = Math.max(kgTracks.length, tidalTracks.length, wyTracks.length);
+    for (let i = 0; i < max && merged.length < limit; i += 1) {
+      for (const item of [kgTracks[i], tidalTracks[i], wyTracks[i]]) {
+        if (!item) continue;
+        const key = trackDedupeKey(item);
+        if (seen.has(key) || excluded.has(key)) continue;
+        seen.add(key);
+        merged.push({ ...item, rank: startRank + merged.length });
+        if (merged.length >= limit) break;
+      }
     }
   }
+  if (!merged.length && !sources.kg && !sources.tidal && !sources.wy) {
+    throw new Error(lastError?.message || '热门榜单暂时无法获取');
+  }
   return {
-    tracks: merged.slice(0, 24),
-    sources: {
-      kg: kgTracks.length > 0,
-      tidal: tidalTracks.length > 0,
-      wy: wyTracks.length > 0,
-    },
+    tracks: merged,
+    sources,
   };
 }
 
@@ -494,7 +530,7 @@ export function normalizeMusicSnapshot(payload) {
   const hotChart = [];
   rawHot.forEach((raw) => {
     const track = cleanSnapshotTrack(raw);
-    if (!track || seenHot.has(track.id) || hotChart.length >= 24) return;
+    if (!track || seenHot.has(track.id) || hotChart.length >= TOP_CHART_LIMIT) return;
     seenHot.add(track.id);
     hotChart.push({ ...track, rank: hotChart.length + 1 });
   });

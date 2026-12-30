@@ -22,11 +22,14 @@ import { usePersistentState } from '../../hooks/usePersistentState';
 import { STORAGE_KEYS } from '../../lib/theme';
 import { askDemonAi, parseSongSuggestions, OMNIROUTE_GITHUB_URL } from '../../lib/omniroute';
 import {
+  HOT_CHART_PAGES,
   MUSIC_GENRES,
   MUSIC_SOURCES,
   MUSIC_TAGS,
   PLAYER_TRACKS,
   QUICK_SEARCHES,
+  TOP_CHART_LIMIT,
+  TOP_CHART_PAGE_SIZE,
   classifyMusic,
   createSynthPlayer,
   deriveMusicTags,
@@ -36,6 +39,7 @@ import {
   formatMusicTime,
   getGenre,
   getMusicTag,
+  hotChartTrackKey,
   isFavoriteTrack,
   loadMusicSnapshot,
   mergeRecentlyPlayed,
@@ -297,6 +301,10 @@ export default function MusicPlayer({ onBack }) {
     fromSnapshot: false,
   });
   const [topNonce, setTopNonce] = useState(0);
+  const [topVisible, setTopVisible] = useState(TOP_CHART_PAGE_SIZE);
+  const [topPageCount, setTopPageCount] = useState(0);
+  const [topMoreLoading, setTopMoreLoading] = useState(false);
+  const [topMoreError, setTopMoreError] = useState('');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchState, setSearchState] = useState({ status: 'idle', query: '', tracks: [], error: '' });
@@ -311,6 +319,10 @@ export default function MusicPlayer({ onBack }) {
   const historyRef = useRef(history);
   const playUrlCacheRef = useRef(new Map());
   const searchTokenRef = useRef(0);
+  const topRequestRef = useRef(0);
+  const topBusyRef = useRef(false);
+  const topSentinelRef = useRef(null);
+  const loadMoreTopRef = useRef(null);
   historyRef.current = history;
 
   const recSignature = useMemo(
@@ -383,19 +395,34 @@ export default function MusicPlayer({ onBack }) {
   // 加载 TOP 热歌榜（酷狗 + Tidal 合并排行；接口不可用时回退每周自动刷新的快照）
   useEffect(() => {
     let cancelled = false;
+    const requestId = topRequestRef.current + 1;
+    topRequestRef.current = requestId;
+    topBusyRef.current = false;
+    setTopVisible(TOP_CHART_PAGE_SIZE);
+    setTopPageCount(0);
+    setTopMoreLoading(false);
+    setTopMoreError('');
     setTop((prev) => ({ ...prev, status: 'loading', error: '' }));
-    fetchHotChart()
+    fetchHotChart({ queries: HOT_CHART_PAGES[0], limit: TOP_CHART_LIMIT })
       .then((result) => {
-        if (cancelled) return;
-        setTop({ status: 'ready', tracks: result.tracks, sources: result.sources, error: '', fromSnapshot: false });
+        if (cancelled || topRequestRef.current !== requestId) return;
+        setTopPageCount(1);
+        setTop({
+          status: 'ready',
+          tracks: result.tracks.slice(0, TOP_CHART_LIMIT),
+          sources: result.sources,
+          error: '',
+          fromSnapshot: false,
+        });
       })
       .catch(async (error) => {
         const snapshot = await loadMusicSnapshot().catch(() => null);
-        if (cancelled) return;
+        if (cancelled || topRequestRef.current !== requestId) return;
         if (snapshot?.hotChart?.length) {
+          setTopPageCount(HOT_CHART_PAGES.length);
           setTop({
             status: 'ready',
-            tracks: snapshot.hotChart,
+            tracks: snapshot.hotChart.slice(0, TOP_CHART_LIMIT),
             sources: snapshot.hotChartSources,
             error: '',
             fromSnapshot: true,
@@ -903,6 +930,102 @@ export default function MusicPlayer({ onBack }) {
   const topSources = Object.values(MUSIC_SOURCES)
     .filter((source) => top.sources[source.id])
     .map((source) => source.label);
+  const topTotal = Math.min(top.tracks.length, TOP_CHART_LIMIT);
+  const visibleTopCount = Math.min(topVisible, topTotal);
+  const visibleTopTracks = top.tracks.slice(0, visibleTopCount);
+  const topHasMore =
+    visibleTopCount < topTotal ||
+    (!top.fromSnapshot &&
+      topTotal < TOP_CHART_LIMIT &&
+      topPageCount < HOT_CHART_PAGES.length);
+
+  // 下滑加载更多：先展示已拉到的歌曲，用完后继续按榜单分页拉取，最多到第 50 名
+  async function loadMoreTop() {
+    if (topBusyRef.current || top.status !== 'ready' || !top.tracks.length) return;
+    if (visibleTopCount < topTotal) {
+      setTopMoreError('');
+      setTopVisible(Math.min(visibleTopCount + TOP_CHART_PAGE_SIZE, topTotal));
+      return;
+    }
+    if (
+      top.fromSnapshot ||
+      topTotal >= TOP_CHART_LIMIT ||
+      topPageCount >= HOT_CHART_PAGES.length
+    ) {
+      return;
+    }
+    topBusyRef.current = true;
+    setTopMoreLoading(true);
+    setTopMoreError('');
+    const requestId = topRequestRef.current;
+    try {
+      let page = topPageCount;
+      let tracks = top.tracks;
+      let sources = top.sources;
+      let added = 0;
+      while (added === 0 && page < HOT_CHART_PAGES.length && tracks.length < TOP_CHART_LIMIT) {
+        const exclude = new Set(tracks.map((track) => hotChartTrackKey(track)));
+        const result = await fetchHotChart({
+          queries: HOT_CHART_PAGES[page],
+          includeWy: false,
+          exclude,
+          startRank: tracks.length + 1,
+          limit: TOP_CHART_LIMIT - tracks.length,
+        });
+        page += 1;
+        if (topRequestRef.current !== requestId) return;
+        if (result.tracks.length) {
+          tracks = [...tracks, ...result.tracks].slice(0, TOP_CHART_LIMIT);
+          sources = {
+            kg: sources.kg || result.sources.kg,
+            tidal: sources.tidal || result.sources.tidal,
+            wy: sources.wy || result.sources.wy,
+          };
+          added = result.tracks.length;
+        }
+      }
+      setTopPageCount(page);
+      if (added > 0) {
+        setTop((prev) => ({ ...prev, tracks, sources }));
+        setTopVisible(Math.min(topVisible + TOP_CHART_PAGE_SIZE, tracks.length));
+      }
+    } catch (error) {
+      if (topRequestRef.current === requestId) {
+        setTopMoreError(friendlyMusicError(error, '加载更多失败'));
+      }
+    } finally {
+      if (topRequestRef.current === requestId) setTopMoreLoading(false);
+      topBusyRef.current = false;
+    }
+  }
+
+  loadMoreTopRef.current = loadMoreTop;
+
+  // 滚动到 TOP 榜单底部时自动加载更多（最多前 50 名）
+  useEffect(() => {
+    if (activeTab !== 'top' || !topHasMore || topMoreError) return undefined;
+    const node = topSentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) loadMoreTopRef.current?.();
+      },
+      { rootMargin: '120px 0px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [
+    activeTab,
+    topHasMore,
+    topMoreError,
+    visibleTopCount,
+    topTotal,
+    topPageCount,
+    topMoreLoading,
+    top.status,
+    top.fromSnapshot,
+    top.tracks,
+  ]);
 
   return (
     <div className="music-shell music-shell--anime">
@@ -1341,6 +1464,7 @@ export default function MusicPlayer({ onBack }) {
                   <h3><Trophy size={16} aria-hidden="true" /> TOP 热歌榜</h3>
                   <p className="music-panel__sub">
                     {topSources.length ? `聚合 ${topSources.join(' × ')} 热门音乐排行` : '根据接口热门音乐排行'}
+                    {topTotal ? ` · 最多展示前 ${TOP_CHART_LIMIT} 名，下滑加载更多` : ''}
                     {top.fromSnapshot ? ' · 每周自动更新快照' : ''}
                   </p>
                 </div>
@@ -1373,17 +1497,44 @@ export default function MusicPlayer({ onBack }) {
                 </div>
               ) : null}
               {top.tracks.length ? (
-                <SongList
-                  tracks={top.tracks}
-                  list={top.tracks}
-                  currentId={currentTrack?.id || ''}
-                  playing={isPlaying}
-                  favorites={favorites}
-                  onPlay={handleRowPlay}
-                  onFavorite={toggleFavorite}
-                  ranked
-                  showSource
-                />
+                <>
+                  <SongList
+                    tracks={visibleTopTracks}
+                    list={top.tracks.slice(0, TOP_CHART_LIMIT)}
+                    currentId={currentTrack?.id || ''}
+                    playing={isPlaying}
+                    favorites={favorites}
+                    onPlay={handleRowPlay}
+                    onFavorite={toggleFavorite}
+                    ranked
+                    showSource
+                  />
+                  <div className="music-top-more" ref={topSentinelRef} data-testid="music-top-more">
+                    {topMoreLoading ? (
+                      <span className="music-top-more__loading">
+                        <LoaderCircle size={14} className="spin" aria-hidden="true" />
+                        正在加载更多…
+                      </span>
+                    ) : topHasMore ? (
+                      <button
+                        type="button"
+                        className="music-top-more__btn"
+                        data-testid="music-top-more-btn"
+                        onClick={() => loadMoreTop()}
+                      >
+                        {topMoreError
+                          ? `${topMoreError}，点击重试`
+                          : `下滑或点击加载更多（已展示 ${visibleTopCount} 名）`}
+                      </button>
+                    ) : (
+                      <span className="music-top-more__done" data-testid="music-top-more-done">
+                        {topTotal >= TOP_CHART_LIMIT
+                          ? `已展示全部前 ${TOP_CHART_LIMIT} 名`
+                          : `已展示全部 ${topTotal} 名`}
+                      </span>
+                    )}
+                  </div>
+                </>
               ) : null}
             </section>
           ) : null}

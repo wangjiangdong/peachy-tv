@@ -8685,6 +8685,40 @@ p {
   list-style: none;
 }
 
+.music-top-more {
+  display: flex;
+  justify-content: center;
+  padding: 10px 0 4px;
+  color: var(--m-ink-soft);
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.music-top-more__btn {
+  padding: 7px 14px;
+  border: 1px dashed rgba(139, 111, 240, 0.35);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--m-purple-deep);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.music-top-more__loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--m-purple-deep);
+  font-weight: 800;
+}
+
+.music-top-more__done {
+  color: var(--m-muted);
+  font-weight: 700;
+}
+
 .music-song {
   display: flex;
   align-items: center;

@@ -120,7 +120,7 @@ async function mockAcgImage(page, imageUrl = 'https://img.test/acg-figure.png') 
   return calls;
 }
 
-async function mockYaohudMusic(page, wav) {
+async function mockYaohudMusic(page, wav, options = {}) {
   const calls = [];
   const catalog = {
     kg: {
@@ -158,6 +158,18 @@ async function mockYaohudMusic(page, wav) {
       ],
     },
   };
+  if (options.charts) {
+    ['飙升榜', '新歌榜', '流行榜'].forEach((chart) => {
+      ['kg', 'tidal'].forEach((source) => {
+        catalog[source][chart] = Array.from({ length: 12 }, (_, index) => ({
+          n: index + 1,
+          name: `${chart}${index + 1}`,
+          singer: `${source === 'kg' ? '酷狗' : 'Tidal'}歌手·${chart}`,
+          album: chart,
+        }));
+      });
+    });
+  }
   await page.route('**/audio.test/tone.wav', (route) =>
     route.fulfill({ status: 200, contentType: 'audio/wav', body: wav }),
   );
@@ -373,6 +385,48 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     expect(calls.some((call) => call.msg === '二次元')).toBe(true);
     expect(calls.some((call) => call.source === 'tidal' && call.n === 1)).toBe(true);
     expect(calls.every((call) => call.key === 'uRedDLPCaHqLgMYazRe')).toBe(true);
+  });
+
+  test('TOP 排行榜下滑分页加载，最多展示到第 50 名后不再更新', async ({ page }) => {
+    const wav = makeWav(20);
+    await mockYaohudMusic(page, wav, { charts: true });
+    await page.goto('/');
+    await page.locator('.entry-choice--game').click();
+
+    await page.locator('.music-tab[data-tab="top"]').click();
+    const topPanel = page.locator('[data-testid="music-panel-top"]');
+    await expect(topPanel.locator('.music-panel__sub')).toContainText('酷狗 × Tidal');
+    await expect(topPanel.locator('.music-panel__sub')).toContainText('最多展示前 50 名');
+
+    const songs = topPanel.locator('[data-testid="music-song"]');
+    const initialCount = await songs.count();
+    expect(initialCount).toBeGreaterThan(0);
+    expect(initialCount).toBeLessThan(50);
+
+    // 往下滑到底触发加载更多，排行榜逐步增加
+    await topPanel.locator('[data-testid="music-top-more"]').scrollIntoViewIfNeeded();
+    await expect
+      .poll(async () => songs.count(), { timeout: 20000 })
+      .toBeGreaterThan(initialCount);
+
+    for (let round = 0; round < 12; round += 1) {
+      const count = await songs.count();
+      if (count >= 50) break;
+      await topPanel.locator('[data-testid="music-top-more"]').scrollIntoViewIfNeeded();
+      await expect
+        .poll(async () => songs.count(), { timeout: 10000 })
+        .toBeGreaterThan(count);
+    }
+
+    await expect(songs).toHaveCount(50);
+    await expect(topPanel.locator('[data-testid="music-top-more-done"]')).toContainText('前 50 名');
+    const lastSong = songs.last();
+    await expect(lastSong.locator('.music-song__rank')).toHaveText('50');
+
+    // 继续下滑也不会超过第 50 名
+    await topPanel.locator('[data-testid="music-top-more"]').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    await expect(songs).toHaveCount(50);
   });
 
   test('音乐播放器：接口不可用时回退每周快照与本地旋律、收藏持久化与音量记忆', async ({ page }) => {

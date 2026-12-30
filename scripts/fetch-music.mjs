@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  HOT_CHART_QUERIES,
   HOT_CHART_QUERY,
   MUSIC_TAGS,
+  TOP_CHART_LIMIT,
   YAOHUD_API_KEY,
   YAOHUD_ENDPOINTS,
   fetchHotChart,
@@ -55,12 +57,16 @@ async function main() {
   };
   const existing = fs.existsSync(OUTPUT_FILE) ? fs.readFileSync(OUTPUT_FILE, 'utf8') : '';
 
-  // 1. 热歌榜：并行请求酷狗与 Tidal 的「热歌榜」并交错合并
+  // 1. 热歌榜：依次请求酷狗与 Tidal 的多个榜单并交错合并，去重后保留前 50 名
   let hotChart = [];
   let hotChartSources = { kg: false, tidal: false, wy: false };
   try {
-    const result = await fetchHotChart(options);
-    hotChart = dedupeTracks(result.tracks || [], 24);
+    const result = await fetchHotChart({
+      ...options,
+      queries: HOT_CHART_QUERIES,
+      limit: TOP_CHART_LIMIT,
+    });
+    hotChart = dedupeTracks(result.tracks || [], TOP_CHART_LIMIT);
     hotChartSources = {
       kg: Boolean(result.sources?.kg),
       tidal: Boolean(result.sources?.tidal),
