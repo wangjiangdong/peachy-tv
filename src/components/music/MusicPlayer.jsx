@@ -21,7 +21,7 @@ import AcgImage from '../AcgImage';
 import AnimeGirl from './AnimeGirl';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import { STORAGE_KEYS } from '../../lib/theme';
-import { askOmniroute, parseSongSuggestions, OMNIROUTE_GITHUB_URL } from '../../lib/omniroute';
+import { askDemonAi, parseSongSuggestions, OMNIROUTE_GITHUB_URL } from '../../lib/omniroute';
 import {
   MUSIC_GENRES,
   MUSIC_SOURCES,
@@ -805,16 +805,16 @@ export default function MusicPlayer({ onBack }) {
     }
   }
 
-  // OmniRoute AI 点歌：让 OmniRoute 根据心情推荐歌名，再用音乐接口找到对应歌曲
+  // AI 点歌：优先 OmniRoute，不可用时自动走免密钥在线 AI，再按心情推荐歌名搜索歌曲
   async function runAiPick(event) {
     event?.preventDefault?.();
     if (aiDj.status === 'loading') return;
     const mood = aiMood.trim() || '随便来几首好听的歌';
     const token = ++searchTokenRef.current;
     setActiveTab('recommend');
-    setAiDj({ status: 'loading', message: `OmniRoute 正在为「${mood}」挑歌…` });
+    setAiDj({ status: 'loading', message: `AI 正在为「${mood}」挑歌…` });
     try {
-      const reply = await askOmniroute(
+      const { reply, provider } = await askDemonAi(
         [
           {
             role: 'system',
@@ -823,7 +823,7 @@ export default function MusicPlayer({ onBack }) {
           },
           { role: 'user', content: mood },
         ],
-        { timeoutMs: 12000 },
+        { timeoutMs: 20000 },
       );
       if (token !== searchTokenRef.current) return;
       const suggestions = parseSongSuggestions(reply, 3);
@@ -865,7 +865,11 @@ export default function MusicPlayer({ onBack }) {
       }
       if (!tracks.length) throw new Error('音乐接口暂时搜不到这些歌，换个心情试试～');
       const label = `AI 点歌 · ${mood}`;
-      setAiDj({ status: 'ready', message: `OmniRoute 为「${mood}」挑了 ${tracks.length} 首歌` });
+      const providerLabel = provider === 'omniroute' ? 'OmniRoute' : '在线 AI';
+      setAiDj({
+        status: 'ready',
+        message: `${providerLabel} 为「${mood}」挑了 ${tracks.length} 首歌`,
+      });
       setSearchQuery(label);
       setSearchState({ status: 'ready', query: label, tracks, error: '', aiPick: true });
     } catch (error) {
@@ -874,7 +878,7 @@ export default function MusicPlayer({ onBack }) {
         status: 'error',
         message: friendlyMusicError(
           error,
-          'OmniRoute 暂时连不上，请确认本机已启动 OmniRoute 网关（http://localhost:20128/v1）',
+          'AI 暂时连不上，网络恢复后再试试～',
         ),
       });
     }
@@ -1153,19 +1157,19 @@ export default function MusicPlayer({ onBack }) {
                 </button>
               ))}
             </div>
-            <form className="music-ai" onSubmit={runAiPick} aria-label="OmniRoute AI 点歌">
+            <form className="music-ai" onSubmit={runAiPick} aria-label="AI 点歌">
               <span className="music-ai__badge">
-                <Sparkles size={12} aria-hidden="true" /> OmniRoute AI
+                <Sparkles size={12} aria-hidden="true" /> AI 点歌
               </span>
               <label className="sr-only" htmlFor="music-ai-input">
-                说说心情让 OmniRoute 点歌
+                说说心情让 AI 点歌
               </label>
               <input
                 id="music-ai-input"
                 type="text"
                 value={aiMood}
                 onChange={(event) => setAiMood(event.target.value)}
-                placeholder="说说现在的心情，让 OmniRoute 帮你点歌"
+                placeholder="说说现在的心情，让 AI 帮你点歌"
                 maxLength={40}
                 autoComplete="off"
                 disabled={aiDj.status === 'loading'}
@@ -1174,7 +1178,7 @@ export default function MusicPlayer({ onBack }) {
                 type="submit"
                 className="music-ai__btn"
                 disabled={aiDj.status === 'loading'}
-                aria-label="OmniRoute AI 点歌"
+                aria-label="AI 点歌"
               >
                 {aiDj.status === 'loading' ? (
                   <LoaderCircle size={14} className="spin" aria-hidden="true" />

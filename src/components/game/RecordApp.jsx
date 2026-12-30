@@ -28,7 +28,7 @@ import { CHUANYU_SCOLD_PHRASES, getChuanyuScoldPhrases } from '../../data/dialec
 import { AI_CATALOG, detectPlatform, getAi, getAiSavePath } from '../../data/ais';
 import {
   DEMON_SYSTEM_PROMPT,
-  askOmniroute,
+  askDemonAi,
 } from '../../lib/omniroute';
 import {
   buildAiDownloadRecord,
@@ -47,9 +47,9 @@ const INSTALL_STEP_MS = 110;
 const INSTALL_THRESHOLD = 10;
 
 const FALLBACK_REPLIES = [
-  '哼，OmniRoute 现在没开机呢，先记在小本本上，等它上线我骂得更凶！',
-  '莫急莫急，本恶魔的 AI 大脑正在打盹，先手动替你吼一嗓子！',
-  '切，网关没开还想让我开麦？先把 OmniRoute 启动起来再说～',
+  '哼，AI 现在在打盹呢，先记在小本本上，等它醒来我骂得更凶！',
+  '莫急莫急，本恶魔的 AI 大脑正在歇气，先手动替你吼一嗓子！',
+  '切，网速不给力还想让我开麦？稍等片刻再来嘛～',
 ];
 
 const INSTALL_STEPS = [
@@ -74,9 +74,10 @@ export default function RecordApp({ onBack }) {
   const { url: acgUrl, refresh: refreshAcg } = useAcgImage();
   const [photoFailed, setPhotoFailed] = useState(false);
   const [bubble, setBubble] = useState(
-    '哼，谁惹你不开心了？点我或者选一条川渝方言，我让 OmniRoute 替我骂回去！',
+    '哼，谁惹你不开心了？点我或者选一条川渝方言，我让 AI 替我骂回去！',
   );
   const [aiMode, setAiMode] = useState('idle');
+  const [aiProvider, setAiProvider] = useState('');
   const [aiNote, setAiNote] = useState('');
   const [chatDraft, setChatDraft] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
@@ -227,19 +228,25 @@ export default function RecordApp({ onBack }) {
       setAiNote('');
       setBubble('恶魔娘正在想怎么回你…');
       try {
-        const reply = await askOmniroute([
-          { role: 'system', content: DEMON_SYSTEM_PROMPT },
-          { role: 'user', content },
-        ]);
+        const { reply, provider } = await askDemonAi(
+          [
+            { role: 'system', content: DEMON_SYSTEM_PROMPT },
+            { role: 'user', content },
+          ],
+          { timeoutMs: 20000 },
+        );
         setAiMode('online');
+        setAiProvider(provider || '');
+        setAiNote('');
         setBubble(reply);
         setScoldNow('');
         speak(reply, 'sichuan', 'chat', { pitch: 1.14 });
       } catch (error) {
         setAiMode('offline');
+        setAiProvider('');
         const fallback = FALLBACK_REPLIES[Math.floor(Math.random() * FALLBACK_REPLIES.length)];
         setBubble(fallback);
-        setAiNote(error?.message || 'OmniRoute 暂时连接不上');
+        setAiNote(error?.message || 'AI 暂时连不上');
       } finally {
         setChatBusy(false);
         setChatDraft('');
@@ -277,7 +284,7 @@ export default function RecordApp({ onBack }) {
   const startInstall = useCallback((ai) => {
     if (!ai) return;
     setInstall({ aiId: ai.id, status: 'installing', progress: 0 });
-    setBubble(`OmniRoute 正在协助安装 ${ai.name}，马上就好…`);
+    setBubble(`AI 正在协助安装 ${ai.name}，马上就好…`);
   }, []);
 
   const requestDeleteAll = useCallback(() => {
@@ -319,12 +326,14 @@ export default function RecordApp({ onBack }) {
 
   const aiModeLabel =
     aiMode === 'online'
-      ? 'OmniRoute 已响应'
+      ? aiProvider === 'omniroute'
+        ? 'OmniRoute 已响应'
+        : '在线 AI 已响应'
       : aiMode === 'offline'
-        ? 'OmniRoute 离线 · 本地人格'
+        ? 'AI 离线 · 本地人格'
         : chatBusy
-          ? 'OmniRoute 思考中…'
-          : 'OmniRoute AI 已接入';
+          ? 'AI 思考中…'
+          : 'AI 已就绪 · 无需部署';
 
   const scoldCounts = useMemo(
     () => ({
@@ -359,8 +368,9 @@ export default function RecordApp({ onBack }) {
           <p className="record-kicker">ZWL · DEMON × OMNIROUTE</p>
           <h1>恶魔娘 · 川渝开骂</h1>
           <p>
-            恶魔娘已接入 OmniRoute AI：点她或点一条川渝方言，她会用声音替你骂出来；收藏的方言和安装的
-            AI 都会存进「我的下载」。
+            恶魔娘已接入 AI（默认使用免密钥在线 AI，无需在本地部署；OmniRoute 可用时优先走
+            OmniRoute）：点她或点一条川渝方言，她会用声音替你骂出来；收藏的方言和安装的 AI
+            都会存进「我的下载」。
           </p>
         </section>
 
@@ -370,7 +380,7 @@ export default function RecordApp({ onBack }) {
           data-testid="demon-stage"
           data-visual={showPhoto ? 'acg' : 'mascot'}
         >
-          <span className="demon-ai-chip" data-status={aiMode} title="恶魔娘由 OmniRoute AI 驱动">
+          <span className="demon-ai-chip" data-status={aiMode} title="恶魔娘由 OmniRoute / 在线 AI 驱动">
             <Sparkles size={13} aria-hidden="true" />
             {aiModeLabel}
           </span>
@@ -415,7 +425,7 @@ export default function RecordApp({ onBack }) {
           <div className="demon-stage__foot">
             <p className="demon-name">
               <strong>恶魔娘</strong>
-              <span>3D 立体形象 · OmniRoute AI</span>
+              <span>3D 立体形象 · AI 对话</span>
             </p>
             <button
               type="button"
@@ -436,7 +446,7 @@ export default function RecordApp({ onBack }) {
               type="text"
               value={chatDraft}
               onChange={(event) => setChatDraft(event.target.value)}
-              placeholder="跟恶魔娘说句话，OmniRoute 会替她回答…"
+              placeholder="跟恶魔娘说句话，AI 会替她回答…"
               maxLength={120}
               disabled={chatBusy}
               autoComplete="off"
@@ -456,7 +466,7 @@ export default function RecordApp({ onBack }) {
           </form>
           {aiNote ? (
             <p className="demon-ai-note" role="note">
-              {aiNote}（不会影响方言朗读，启动 OmniRoute 后会自动恢复 AI 对话）
+              {aiNote}（不会影响方言朗读，网络恢复后会自动重连 AI）
             </p>
           ) : null}
         </section>

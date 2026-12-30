@@ -15,7 +15,10 @@ import {
   DEMON_SYSTEM_PROMPT,
   OMNIROUTE_BASE_URL,
   OMNIROUTE_STORAGE_KEY,
+  ONLINE_AI_ENDPOINTS,
+  askDemonAi,
   askOmniroute,
+  askOnlineAi,
   buildOmnirouteChatUrl,
   normalizeBaseUrl,
   parseOmnirouteReply,
@@ -232,6 +235,90 @@ describe('ZWL：OmniRoute AI 接入', () => {
           }),
       }),
     ).rejects.toThrow('没有返回内容');
+  });
+
+  it('OmniRoute 不可用时自动切换免密钥在线 AI，无需本地部署', async () => {
+    expect(ONLINE_AI_ENDPOINTS[0].url).toContain('ai-gateway.kilo.ai');
+    expect(ONLINE_AI_ENDPOINTS[1].url).toContain('text.pollinations.ai');
+    const calls = [];
+    const fetchImpl = vi.fn(async (url, init) => {
+      const value = String(url);
+      calls.push({ url: value, body: JSON.parse(init.body) });
+      if (value.includes('localhost:20128')) throw new TypeError('connection refused');
+      if (value.includes('ai-gateway.kilo.ai')) {
+        return new Response(JSON.stringify({ choices: [{ message: { content: '在线 AI 回复' } }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (value.includes('text.pollinations.ai')) {
+        return new Response(JSON.stringify({ choices: [{ message: { content: '备用 AI 回复' } }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error('unexpected url');
+    });
+
+    const direct = await askDemonAi([{ role: 'user', content: '你好' }], {
+      fetchImpl,
+      storage: createStorage(),
+    });
+    expect(direct).toEqual({ reply: '在线 AI 回复', provider: 'kilo' });
+    expect(calls[0].url).toBe('http://localhost:20128/v1/chat/completions');
+    expect(calls[1].url).toBe(ONLINE_AI_ENDPOINTS[0].url);
+    expect(calls[1].body.model).toBe(ONLINE_AI_ENDPOINTS[0].model);
+    expect(calls[1].body.stream).toBe(false);
+    expect(calls[1].body.messages).toEqual([{ role: 'user', content: '你好' }]);
+
+    const failKilo = vi.fn(async (url) => {
+      if (!String(url).includes('text.pollinations.ai')) throw new TypeError('failed');
+      return new Response(JSON.stringify({ choices: [{ message: { content: '备用 AI 回复' } }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+    const fallback = await askDemonAi([{ role: 'user', content: '你好' }], {
+      fetchImpl: failKilo,
+      storage: createStorage(),
+    });
+    expect(fallback).toEqual({ reply: '备用 AI 回复', provider: 'pollinations' });
+
+    const omnirouteFirst = vi.fn(async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: 'OmniRoute 回复' } }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    const primary = await askDemonAi([{ role: 'user', content: '你好' }], {
+      fetchImpl: omnirouteFirst,
+      storage: createStorage(),
+    });
+    expect(primary).toEqual({ reply: 'OmniRoute 回复', provider: 'omniroute' });
+    expect(omnirouteFirst).toHaveBeenCalledTimes(1);
+  });
+
+  it('在线 AI 返回限流 / 异常时给出中文错误，全部失败时合并提示', async () => {
+    const rateLimited = vi.fn(async () =>
+      new Response(JSON.stringify({ error: { message: 'Free limit reached' } }), {
+        status: 402,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    await expect(
+      askOnlineAi([{ role: 'user', content: 'hi' }], { fetchImpl: rateLimited, timeoutMs: 1500 }),
+    ).rejects.toThrow('HTTP 402');
+
+    const offline = vi.fn(async () => {
+      throw new TypeError('offline');
+    });
+    await expect(
+      askDemonAi([{ role: 'user', content: 'hi' }], {
+        fetchImpl: offline,
+        storage: createStorage(),
+        timeoutMs: 1500,
+      }),
+    ).rejects.toThrow('AI 暂时连不上');
   });
 });
 

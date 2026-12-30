@@ -181,6 +181,165 @@ export async function askOmniroute(
 }
 
 /**
+ * 免密钥在线 AI（浏览器可直接跨域调用，无需本地部署）
+ * Kilo Gateway 匿名免费模型额度约 200 次/小时；Pollinations 作为备用。
+ */
+export const ONLINE_AI_ENDPOINTS = [
+  {
+    id: 'kilo',
+    label: 'Kilo 在线 AI',
+    url: 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
+    model: 'nvidia/nemotron-3.5-lightning:free',
+  },
+  {
+    id: 'pollinations',
+    label: 'Pollinations 在线 AI',
+    url: 'https://text.pollinations.ai/openai',
+    model: 'openai-fast',
+  },
+];
+
+export const OMNIROUTE_FALLBACK_TIMEOUT_MS = 6000;
+
+async function requestOnlineEndpoint(
+  endpoint,
+  messages,
+  { fetchImpl, temperature = 0.8, timeoutMs = 20000, signal } = {},
+) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timedOut = false;
+  let timer = 0;
+  let onExternalAbort = null;
+  if (controller) {
+    if (signal) {
+      onExternalAbort = () => controller.abort();
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener?.('abort', onExternalAbort, { once: true });
+    }
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, Math.max(1000, Number(timeoutMs) || 20000));
+  }
+  const cleanup = () => {
+    clearTimeout(timer);
+    if (signal && onExternalAbort) signal.removeEventListener?.('abort', onExternalAbort);
+  };
+  let response;
+  try {
+    response = await fetchImpl(endpoint.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: endpoint.model,
+        messages: Array.isArray(messages) ? messages : [],
+        temperature,
+        stream: false,
+      }),
+      signal: controller?.signal,
+    });
+  } catch {
+    cleanup();
+    if (signal?.aborted) {
+      const abortError = new Error('对话已取消');
+      abortError.name = 'AbortError';
+      throw abortError;
+    }
+    if (timedOut) throw new Error(`${endpoint.label} 响应超时`);
+    throw new Error(`${endpoint.label} 连接失败`);
+  }
+  cleanup();
+  if (!response || !response.ok) {
+    let detail = '';
+    try {
+      const body = await response?.json?.();
+      detail = body?.error?.message || body?.msg || '';
+    } catch {
+      detail = '';
+    }
+    throw new Error(
+      `${endpoint.label} 返回异常（HTTP ${response?.status ?? '网络错误'}）${detail ? `：${detail}` : ''}`,
+    );
+  }
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error(`${endpoint.label} 返回了无法解析的数据`);
+  }
+  if (payload?.error) {
+    throw new Error(String(payload.error.message || payload.error));
+  }
+  const reply = parseOmnirouteReply(payload);
+  if (!reply) throw new Error(`${endpoint.label} 没有返回内容`);
+  return reply;
+}
+
+/**
+ * 直接调用免密钥在线 AI，按 ONLINE_AI_ENDPOINTS 顺序故障转移
+ */
+export async function askOnlineAi(
+  messages,
+  { fetchImpl = globalThis.fetch, temperature = 0.8, timeoutMs = 20000, signal } = {},
+) {
+  if (typeof fetchImpl !== 'function') throw new Error('当前环境不支持网络请求');
+  const errors = [];
+  for (const endpoint of ONLINE_AI_ENDPOINTS) {
+    try {
+      const reply = await requestOnlineEndpoint(endpoint, messages, {
+        fetchImpl,
+        temperature,
+        timeoutMs,
+        signal,
+      });
+      return { reply, provider: endpoint.id };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      errors.push(error?.message || `${endpoint.label} 连接失败`);
+    }
+  }
+  throw new Error(errors.join('；') || '在线 AI 暂时连不上');
+}
+
+/**
+ * 恶魔娘统一 AI 入口：优先已配置的 OmniRoute 网关（如自建或远程地址），
+ * 不可用时自动切到免密钥在线 AI，无需在本地部署任何服务。
+ */
+export async function askDemonAi(
+  messages,
+  { fetchImpl = globalThis.fetch, timeoutMs = 20000, signal, ...options } = {},
+) {
+  if (typeof fetchImpl !== 'function') throw new Error('当前环境不支持网络请求');
+  let primaryError = null;
+  try {
+    const reply = await askOmniroute(messages, {
+      ...options,
+      fetchImpl,
+      signal,
+      timeoutMs: Math.min(Number(timeoutMs) || 20000, OMNIROUTE_FALLBACK_TIMEOUT_MS),
+    });
+    return { reply, provider: 'omniroute' };
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    primaryError = error;
+  }
+  try {
+    return await askOnlineAi(messages, {
+      fetchImpl,
+      timeoutMs,
+      signal,
+      temperature: options.temperature,
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const primaryMessage = primaryError?.message || 'AI 连接失败';
+    throw new Error(
+      `AI 暂时连不上：${primaryMessage}；在线 AI 也暂不可用（${error?.message || '网络异常'}）`,
+    );
+  }
+}
+
+/**
  * 从 AI 回复里解析出「歌名 - 歌手」推荐（也支持《歌名》、1. 歌名 等写法）
  */
 export function parseSongSuggestions(text, limit = 4) {

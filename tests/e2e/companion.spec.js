@@ -592,7 +592,8 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     const photo = page.locator('img.demon-photo');
     await expect(photo).toBeVisible();
     await expect(photo).toHaveAttribute('src', 'https://img.test/acg-figure.png');
-    await expect(stage.locator('.demon-ai-chip')).toContainText('OmniRoute AI');
+    await expect(stage.locator('.demon-ai-chip')).toContainText('AI 已就绪');
+    await expect(stage.locator('.demon-ai-chip')).toContainText('无需部署');
     await expect(stage.locator('.demon-name')).toContainText('恶魔娘');
     await expect(stage.locator('.demon-name')).toContainText('3D 立体形象');
 
@@ -653,6 +654,41 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     expect(
       aiCalls[aiCalls.length - 1].body.messages.some(
         (message) => message.role === 'user' && message.content === '今天好累',
+      ),
+    ).toBe(true);
+  });
+
+  test('记录页：OmniRoute 不可用时自动切换免密钥在线 AI，无需本地部署', async ({ page }) => {
+    const onlineCalls = [];
+    await page.route('**/api.yaohud.cn/api/acg/**', (route) => route.abort());
+    await page.route('**/v1/chat/completions', (route) => route.abort());
+    await page.route('**/ai-gateway.kilo.ai/**', async (route) => {
+      onlineCalls.push({
+        url: route.request().url(),
+        body: route.request().postDataJSON(),
+      });
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          choices: [{ message: { content: '哼，在线 AI 已上线，莫得问题！' } }],
+        }),
+      });
+    });
+    await page.goto('/');
+    await page.locator('.entry-choice--record').click();
+    await expect(page.locator('.demon-ai-chip')).toContainText('无需部署');
+    await page.locator('#demon-chat-input').fill('你在不在');
+    await page.locator('.demon-chat__send').click();
+    await expect(page.locator('.demon-bubble')).toContainText('在线 AI 已上线');
+    await expect(page.locator('.demon-ai-chip')).toContainText('在线 AI 已响应');
+    await expect(page.locator('.demon-ai-note')).toHaveCount(0);
+    expect(onlineCalls.length).toBeGreaterThan(0);
+    expect(onlineCalls[0].url).toContain('ai-gateway.kilo.ai');
+    expect(onlineCalls[0].body.stream).toBe(false);
+    expect(
+      onlineCalls[0].body.messages.some(
+        (message) => message.role === 'user' && message.content === '你在不在',
       ),
     ).toBe(true);
   });
