@@ -515,28 +515,22 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(page.locator('.entry-choice')).toHaveCount(3);
   });
 
-  test('二次元照片形象：用户页头像从 acg/adaptive 获取并缓存，音乐盒头图固定不变', async ({ page }) => {
+  test('二次元形象：用户页头像与音乐盒头图固定为本地原创插画，不再请求 acg 接口', async ({ page }) => {
     const acgCalls = await mockAcgImage(page);
     await page.route('**/api.yaohud.cn/api/music/**', (route) => route.abort());
     await page.goto('/');
     await page.locator('.entry-choice--video').click();
     await page.locator('.nav-item', { hasText: '用户' }).click();
 
-    const avatar = page.locator('.profile-card__avatar img.profile-card__avatar-img');
-    await expect(avatar).toBeVisible();
-    await expect(avatar).toHaveAttribute('src', 'https://img.test/acg-figure.png');
-    await expect.poll(() => avatar.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
-    await expect.poll(() => acgCalls.length).toBeGreaterThan(0);
-    expect(acgCalls.every((call) => call.key === 'uRedDLPCaHqLgMYazRe')).toBe(true);
+    // 用户页头像固定为本地原创插画，不再请求 acg/adaptive，也不会随刷新换图
+    const avatar = page.locator('.profile-card__avatar');
+    await expect(avatar.locator('svg.profile-card__avatar-art')).toBeVisible();
+    await expect(avatar.locator('img')).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(acgCalls.length).toBe(0);
+    expect(await page.evaluate(() => localStorage.getItem('peachy.v1.acg.image'))).toBeNull();
 
-    const cached = await page.evaluate(() =>
-      JSON.parse(localStorage.getItem('peachy.v1.acg.image') || 'null'),
-    );
-    expect(cached?.url).toBe('https://img.test/acg-figure.png');
-    expect(cached?.fetchedAt).toBeGreaterThan(0);
-
-    // 音乐盒头图固定为本地原创插画，不再请求 acg 接口，也不会随刷新换图
-    const profileCalls = acgCalls.length;
+    // 音乐盒头图同样固定为本地原创插画
     await page.locator('.profile-entry-btn').click();
     await expect(page.locator('.entry-choice')).toHaveCount(3);
     await page.locator('.entry-choice--game').click();
@@ -544,10 +538,10 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(page.locator('.music-hero__art')).toHaveJSProperty('tagName', 'svg');
     await expect(page.locator('img.music-hero__photo')).toHaveCount(0);
     await page.waitForTimeout(300);
-    expect(acgCalls.length).toBe(profileCalls);
+    expect(acgCalls.length).toBe(0);
   });
 
-  test('二次元照片形象：接口不可用时用户页头像回退本地插画，音乐盒头图不受影响', async ({ page }) => {
+  test('二次元形象：接口不可用时用户页头像与音乐盒头图仍为固定本地插画', async ({ page }) => {
     await page.route('**/api.yaohud.cn/**', (route) => route.abort());
     await page.goto('/');
     await page.locator('.entry-choice--game').click();

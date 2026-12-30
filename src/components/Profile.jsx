@@ -24,7 +24,7 @@ import {
   sanitizeSettings,
 } from '../lib/theme';
 import { BUILTIN_SHOWS } from '../data/catalog';
-import AcgImage from './AcgImage';
+import AnimeGirl from './music/AnimeGirl';
 
 const SOURCE_KIND_LABEL = {
   direct: '视频直链',
@@ -120,10 +120,7 @@ export default function Profile({
       <section className="profile-card" aria-label="个人概览">
         <div className="profile-card__main">
           <span className="profile-card__avatar" aria-hidden="true">
-            <AcgImage
-              className="profile-card__avatar-img"
-              fallback={<Flower2 size={25} strokeWidth={2.1} />}
-            />
+            <AnimeGirl className="profile-card__avatar-art" />
           </span>
           <div className="profile-card__who">
             <h2>ZWL 观众</h2>
