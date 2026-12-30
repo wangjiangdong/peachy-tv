@@ -254,22 +254,18 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
   test('音乐播放器：二次元界面、标签推荐、TOP 热歌榜、收藏、搜索与播放', async ({ page }) => {
     const wav = makeWav(20);
     const calls = await mockYaohudMusic(page, wav);
-    const acgCalls = await mockAcgImage(page);
     await page.goto('/');
     await page.locator('.entry-choice--game').click();
 
     const card = page.locator('[data-testid="music-card"]');
     await expect(card).toBeVisible();
     await expect(card).toHaveAttribute('data-status', 'idle');
+    await expect(page.locator('.music-hero')).toBeVisible();
     await expect(page.locator('.music-hero')).toContainText('次元音乐盒');
     await expect(page.locator('.music-hero__art')).toBeVisible();
-    // 二次元照片形象来自 acg/adaptive 接口
-    const heroPhoto = page.locator('img.music-hero__photo');
-    await expect(heroPhoto).toBeVisible();
-    await expect(heroPhoto).toHaveAttribute('src', 'https://img.test/acg-figure.png');
-    await expect.poll(() => heroPhoto.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
-    await expect.poll(() => acgCalls.length).toBeGreaterThan(0);
-    expect(acgCalls.every((call) => call.key === 'uRedDLPCaHqLgMYazRe')).toBe(true);
+    // 头图固定为本地原创插画，不再随接口切换而变化
+    await expect(page.locator('.music-hero__art')).toHaveJSProperty('tagName', 'svg');
+    await expect(page.locator('img.music-hero__photo')).toHaveCount(0);
     await expect(page.locator('.music-hero__pills')).toContainText('标签推荐');
     await expect(page.locator('.music-hero__pills')).toContainText('TOP 热歌榜');
     await expect(page.locator('.music-hero__pills')).toContainText('心动收藏');
@@ -465,7 +461,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(page.locator('.entry-choice')).toHaveCount(3);
   });
 
-  test('二次元照片形象：从 acg/adaptive 获取并在用户页头像与音乐盒插画间复用缓存', async ({ page }) => {
+  test('二次元照片形象：用户页头像从 acg/adaptive 获取并缓存，音乐盒头图固定不变', async ({ page }) => {
     const acgCalls = await mockAcgImage(page);
     await page.route('**/api.yaohud.cn/api/music/**', (route) => route.abort());
     await page.goto('/');
@@ -485,20 +481,19 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     expect(cached?.url).toBe('https://img.test/acg-figure.png');
     expect(cached?.fetchedAt).toBeGreaterThan(0);
 
-    // 音乐盒顶部形象读取同一份缓存，不再重复请求接口
+    // 音乐盒头图固定为本地原创插画，不再请求 acg 接口，也不会随刷新换图
     const profileCalls = acgCalls.length;
     await page.locator('.profile-entry-btn').click();
     await expect(page.locator('.entry-choice')).toHaveCount(3);
     await page.locator('.entry-choice--game').click();
-    const heroPhoto = page.locator('img.music-hero__photo');
-    await expect(heroPhoto).toBeVisible();
-    await expect(heroPhoto).toHaveAttribute('src', 'https://img.test/acg-figure.png');
-    await expect.poll(() => heroPhoto.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
-    expect(acgCalls.length).toBe(profileCalls);
     await expect(page.locator('.music-hero__art')).toBeVisible();
+    await expect(page.locator('.music-hero__art')).toHaveJSProperty('tagName', 'svg');
+    await expect(page.locator('img.music-hero__photo')).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(acgCalls.length).toBe(profileCalls);
   });
 
-  test('二次元照片形象：接口不可用时音乐盒与用户页回退本地插画', async ({ page }) => {
+  test('二次元照片形象：接口不可用时用户页头像回退本地插画，音乐盒头图不受影响', async ({ page }) => {
     await page.route('**/api.yaohud.cn/**', (route) => route.abort());
     await page.goto('/');
     await page.locator('.entry-choice--game').click();

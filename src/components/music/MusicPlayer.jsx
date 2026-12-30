@@ -17,7 +17,6 @@ import {
   VolumeX,
 } from 'lucide-react';
 import ZwlLogo from '../ZwlLogo';
-import AcgImage from '../AcgImage';
 import AnimeGirl from './AnimeGirl';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import { STORAGE_KEYS } from '../../lib/theme';
@@ -934,10 +933,7 @@ export default function MusicPlayer({ onBack }) {
               <li><Sparkles size={12} aria-hidden="true" /> 网易云 · OmniRoute AI</li>
             </ul>
           </div>
-          <AcgImage
-            className="music-hero__art music-hero__photo"
-            fallback={<AnimeGirl className="music-hero__art" />}
-          />
+          <AnimeGirl className="music-hero__art" />
           <span className="music-petal music-petal--1" aria-hidden="true" />
           <span className="music-petal music-petal--2" aria-hidden="true" />
           <span className="music-petal music-petal--3" aria-hidden="true" />
