@@ -515,7 +515,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     expect(cached).toBeNull();
   });
 
-  test('记录页：只有恶魔娘 3D 形象与三个按键，川渝方言点读、收藏与 OmniRoute 对话', async ({ page }) => {
+  test('记录页：只有恶魔娘 AI 对话与三个按键（无 3D 形象），川渝方言点读、收藏与 OmniRoute 对话', async ({ page }) => {
     await page.addInitScript(() => {
       const state = { spoken: [], cancelled: 0 };
       window.__speechState = state;
@@ -598,14 +598,15 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
 
     const stage = page.locator('[data-testid="demon-stage"]');
     await expect(stage).toBeVisible();
-    await expect(stage).toHaveAttribute('data-visual', 'acg');
-    const photo = page.locator('img.demon-photo');
-    await expect(photo).toBeVisible();
-    await expect(photo).toHaveAttribute('src', 'https://img.test/acg-figure.png');
     await expect(stage.locator('.demon-ai-chip')).toContainText('AI 已就绪');
     await expect(stage.locator('.demon-ai-chip')).toContainText('无需部署');
-    await expect(stage.locator('.demon-name')).toContainText('恶魔娘');
-    await expect(stage.locator('.demon-name')).toContainText('3D 立体形象');
+    // 3D 形象与妖狐照片已删除，只保留对话气泡、输入框与三个按键
+    await expect(page.locator('.demon-stage__model')).toHaveCount(0);
+    await expect(page.locator('.demon-figure')).toHaveCount(0);
+    await expect(page.locator('.demon-name')).toHaveCount(0);
+    await expect(page.locator('.demon-refresh')).toHaveCount(0);
+    await expect(page.locator('img.demon-photo')).toHaveCount(0);
+    await expect(page.locator('svg.demon-mascot')).toHaveCount(0);
 
     const actions = page.locator('.record-actions .record-action');
     await expect(actions).toHaveCount(3);
@@ -642,16 +643,6 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await sheet.locator('.record-sheet__close').click();
     await expect(page.locator('.record-sheet')).toHaveCount(0);
     await expect(page.locator('.record-action[data-action="downloads"]')).toContainText('收藏的方言 1 条');
-
-    // 点恶魔娘随机骂一句并朗读
-    const beforeRandom = await page.evaluate(() => window.__speechState.spoken.length);
-    await page.locator('.demon-figure').click();
-    await expect
-      .poll(() => page.evaluate(() => window.__speechState.spoken.length))
-      .toBe(beforeRandom + 1);
-    const randomSpeech = await page.evaluate(() => window.__speechState.spoken.at(-1));
-    expect(randomSpeech.text.length).toBeGreaterThan(4);
-    await expect(page.locator('.demon-bubble')).toContainText(randomSpeech.text);
 
     // 与接入 AI 的恶魔娘对话：通用助手式回答，支持连续对话，AI 回复只用文字不朗读
     const spokenBeforeChat = await page.evaluate(() => window.__speechState.spoken.length);
@@ -724,10 +715,12 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await page.goto('/');
     await page.locator('.entry-choice--record').click();
 
-    // 接口不可用时展示本地 3D 立体恶魔娘
+    // 3D 形象已删除：不再渲染本地 3D 恶魔娘或妖狐照片
     const stage = page.locator('[data-testid="demon-stage"]');
-    await expect(stage).toHaveAttribute('data-visual', 'mascot');
-    await expect(page.locator('svg.demon-mascot')).toBeVisible();
+    await expect(stage).toBeVisible();
+    await expect(page.locator('.demon-stage__model')).toHaveCount(0);
+    await expect(page.locator('.demon-figure')).toHaveCount(0);
+    await expect(page.locator('svg.demon-mascot')).toHaveCount(0);
     await expect(page.locator('img.demon-photo')).toHaveCount(0);
 
     // 先收藏一条川渝方言，后面与已下载 AI 一起出现在我的下载

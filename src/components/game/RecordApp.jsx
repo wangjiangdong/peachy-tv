@@ -14,7 +14,6 @@ import {
   MessageCircle,
   MessagesSquare,
   Package,
-  RotateCcw,
   Send,
   Sparkles,
   Trash2,
@@ -22,8 +21,6 @@ import {
   X,
 } from 'lucide-react';
 import ZwlLogo from '../ZwlLogo';
-import DemonMascot3D from './DemonMascot3D';
-import { useAcgImage } from '../../hooks/useAcgImage';
 import { CHUANYU_SCOLD_PHRASES, getChuanyuScoldPhrases } from '../../data/dialects';
 import { AI_CATALOG, detectPlatform, getAi, getAiSavePath } from '../../data/ais';
 import {
@@ -71,8 +68,6 @@ function stepIndexFor(progress) {
 }
 
 export default function RecordApp({ onBack }) {
-  const { url: acgUrl, refresh: refreshAcg } = useAcgImage();
-  const [photoFailed, setPhotoFailed] = useState(false);
   const [bubble, setBubble] = useState(
     '你好呀，我是恶魔娘～有什么想问的尽管说：学习、编程、写作、生活都能聊，和 DeepSeek 一样有问必答！',
   );
@@ -95,7 +90,6 @@ export default function RecordApp({ onBack }) {
   const [favorites, setFavorites] = useState([]);
   const [downloads, setDownloads] = useState([]);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const modelRef = useRef(null);
   const panelRef = useRef(null);
   const historyRef = useRef([]);
 
@@ -113,7 +107,6 @@ export default function RecordApp({ onBack }) {
     [downloads],
   );
   const activeDownload = activeAi ? downloads.find((item) => item.id === activeAi.id) : null;
-  const showPhoto = Boolean(acgUrl) && !photoFailed;
 
   const refreshStore = useCallback(() => {
     setFavorites(listDialectFavorites());
@@ -190,15 +183,6 @@ export default function RecordApp({ onBack }) {
     [speak],
   );
 
-  const handleDemonClick = useCallback(() => {
-    if (!CHUANYU_SCOLD_PHRASES.length) return;
-    const phrase =
-      CHUANYU_SCOLD_PHRASES[Math.floor(Math.random() * CHUANYU_SCOLD_PHRASES.length)];
-    setScoldNow(phrase.text);
-    setBubble(phrase.text);
-    speak(phrase.text, phrase.dialectId, `phrase-${phrase.id}`);
-  }, [speak]);
-
   const handleToggleFavorite = useCallback(
     (phrase) => {
       const next = toggleDialectFavorite(phrase);
@@ -273,7 +257,7 @@ export default function RecordApp({ onBack }) {
         setChatDraft('');
       }
     },
-    [chatBusy, chatDraft, speak],
+    [chatBusy, chatDraft],
   );
 
   const openPanel = useCallback((next) => {
@@ -321,30 +305,6 @@ export default function RecordApp({ onBack }) {
     setBubble('哼哼，收藏的方言和下载的 AI 文件全都清干净啦！');
   }, []);
 
-  const handleTilt = useCallback((event) => {
-    const node = modelRef.current;
-    if (!node) return;
-    const rect = node.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const x = (event.clientX - rect.left) / rect.width - 0.5;
-    const y = (event.clientY - rect.top) / rect.height - 0.5;
-    node.style.setProperty('--tilt-y', `${(x * 18).toFixed(2)}deg`);
-    node.style.setProperty('--tilt-x', `${(-y * 14).toFixed(2)}deg`);
-  }, []);
-
-  const resetTilt = useCallback(() => {
-    const node = modelRef.current;
-    if (!node) return;
-    node.style.setProperty('--tilt-y', '0deg');
-    node.style.setProperty('--tilt-x', '0deg');
-  }, []);
-
-  const handleRefreshPhoto = useCallback(async () => {
-    setPhotoFailed(false);
-    const next = await refreshAcg();
-    if (!next) setPhotoFailed(true);
-  }, [refreshAcg]);
-
   const aiModeLabel =
     aiMode === 'online'
       ? aiProvider === 'omniroute'
@@ -389,16 +349,11 @@ export default function RecordApp({ onBack }) {
           <p className="record-kicker">ZWL · DEMON AI 助手</p>
           <h1>恶魔娘 · AI 助手</h1>
           <p>
-            恶魔娘接入通用 AI，和 DeepSeek 一样有问必答：学习、编程、写作、生活都能聊，支持连续对话；也可以点她或打开「川渝骂人方言」听她用声音念词条。收藏的方言和安装的 AI 都会存进「我的下载」。
+            恶魔娘接入通用 AI，和 DeepSeek 一样有问必答：学习、编程、写作、生活都能聊，支持连续对话；也可以打开「川渝骂人方言」听她用声音念词条。收藏的方言和安装的 AI 都会存进「我的下载」。
           </p>
         </section>
 
-        <section
-          className="demon-stage"
-          aria-label="恶魔娘 3D 立体形象"
-          data-testid="demon-stage"
-          data-visual={showPhoto ? 'acg' : 'mascot'}
-        >
+        <section className="demon-stage" aria-label="恶魔娘 AI 对话" data-testid="demon-stage">
           <span className="demon-ai-chip" data-status={aiMode} title="恶魔娘由 OmniRoute / 在线 AI 驱动">
             <Sparkles size={13} aria-hidden="true" />
             {aiModeLabel}
@@ -407,53 +362,6 @@ export default function RecordApp({ onBack }) {
           <div className="demon-bubble" role="status" aria-live="polite">
             <MessageCircle size={14} aria-hidden="true" />
             <span>{bubble}</span>
-          </div>
-
-          <div
-            className="demon-stage__model"
-            ref={modelRef}
-            onPointerMove={handleTilt}
-            onPointerLeave={resetTilt}
-            data-visual={showPhoto ? 'acg' : 'mascot'}
-          >
-            <span className="demon-3d__ring demon-3d__ring--1" aria-hidden="true" />
-            <span className="demon-3d__ring demon-3d__ring--2" aria-hidden="true" />
-            <button
-              type="button"
-              className="demon-figure"
-              onClick={handleDemonClick}
-              aria-label="点击恶魔娘随机骂一句川渝方言"
-              title="点我随机骂一句"
-            >
-              {showPhoto ? (
-                <img
-                  className="demon-photo"
-                  src={acgUrl}
-                  alt="恶魔娘 3D 立体二次元形象"
-                  referrerPolicy="no-referrer"
-                  draggable="false"
-                  onError={() => setPhotoFailed(true)}
-                />
-              ) : (
-                <DemonMascot3D speaking={Boolean(speakingKey)} />
-              )}
-            </button>
-            <span className="demon-3d__ground" aria-hidden="true" />
-          </div>
-
-          <div className="demon-stage__foot">
-            <p className="demon-name">
-              <strong>恶魔娘</strong>
-              <span>3D 立体形象 · AI 对话</span>
-            </p>
-            <button
-              type="button"
-              className="demon-refresh"
-              onClick={handleRefreshPhoto}
-              aria-label="换一张 3D 立体形象"
-            >
-              <RotateCcw size={12} aria-hidden="true" /> 换一张
-            </button>
           </div>
 
           <form className="demon-chat" onSubmit={handleChat}>
