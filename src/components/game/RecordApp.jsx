@@ -228,12 +228,25 @@ export default function RecordApp({ onBack }) {
       setAiNote('');
       setBubble('恶魔娘正在想怎么回你…');
       try {
+        let streamingStarted = false;
         const { reply, provider } = await askDemonAi(
           [
             { role: 'system', content: DEMON_SYSTEM_PROMPT },
             { role: 'user', content },
           ],
-          { timeoutMs: 20000 },
+          {
+            timeoutMs: 20000,
+            onDelta: (partial, meta) => {
+              if (!partial) return;
+              if (!streamingStarted) {
+                streamingStarted = true;
+                setAiMode('online');
+                setAiProvider(meta?.provider || '');
+                setScoldNow('');
+              }
+              setBubble(partial);
+            },
+          },
         );
         setAiMode('online');
         setAiProvider(provider || '');
@@ -332,7 +345,7 @@ export default function RecordApp({ onBack }) {
       : aiMode === 'offline'
         ? 'AI 离线 · 本地人格'
         : chatBusy
-          ? 'AI 思考中…'
+          ? 'AI 输出中…'
           : 'AI 已就绪 · 无需部署';
 
   const scoldCounts = useMemo(

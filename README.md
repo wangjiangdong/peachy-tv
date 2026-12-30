@@ -47,13 +47,13 @@
      - **TOP排行榜**：并行请求酷狗、Tidal 与网易云的「热歌榜」接口，交错合并去重后按热度生成 1 ~ 24 名的排行榜（金 / 紫 / 粉排名徽章），标注来源（酷狗 / Tidal / 网易云），可点「刷新」重新拉取。
      - **收藏**：点击歌曲右侧爱心即可收藏 / 取消收藏，收藏的歌曲保存在收藏分区并可随时点播，空状态有引导提示。
    - **妖狐音乐接口**：曲库、搜索、热门榜单与播放地址来自 `https://api.yaohud.cn/api/music/kg`（酷狗）、`https://api.yaohud.cn/api/music/tidal`（Tidal）与 `https://api.yaohud.cn/api/music/wy`（网易云），请求携带 `key` 与 `msg` 参数。搜索歌曲 / 标签 / 歌手时依次尝试酷狗、Tidal、网易云，任一来源有结果就返回；播放时按来源与序号取单曲详情里的真实播放链接，失败时以「歌名 + 歌手」搜索兜底并自动在三个来源之间换源。网易云接口一次只返回一首（按 `n` 序号翻页），搜索时取前 4~6 首、热歌榜取前 3 首，详情播放链接取 `musicurl`。前端对接口请求做了全局串行队列与失败重试（防止并发被接口拦截），Tidal 封面使用官方 CDN 地址并在失败时回退妖狐代理。接口密钥内置在 `src/lib/music.js` 的 `YAOHUD_API_KEY`，若密钥失效或需要更换，替换该常量即可。
-   - **AI 点歌**：音乐搜索栏下方免密钥在线 AI 点歌，输入心情后由 AI 推荐 3 首「歌名 - 歌手」，再自动用音乐接口搜索并展示结果。优先走 `https://github.com/cheaper-inference/OmniRoute`（若本机或远程配置了网关 `http://localhost:20128/v1`，模型 `auto`）；OmniRoute 不可用时自动切换到免密钥在线 AI（Kilo Gateway 免费模型，备用 Pollinations），**无需在本地部署任何服务**，在 GitHub Pages 线上即可直接使用；全部不可用时给出中文提示与 OmniRoute GitHub 说明链接，不影响普通搜索与播放。   - **播放控制与搜索**：播放 / 暂停、上一首 / 下一首、可拖动进度条、音量滑杆与一键静音；支持输入框搜索（歌名、歌手或标签）与 5 个快捷搜索标签（二次元、甜歌、古风、周杰伦、治愈），点击结果即可播放。音量、收藏与最近播放历史保存在本机 `peachy.v1.music`，刷新后自动恢复。
+   - **AI 点歌**：音乐搜索栏下方免密钥在线 AI 点歌，输入心情后由 AI 推荐 3 首「歌名 - 歌手」，再自动用音乐接口搜索并展示结果。仅当显式配置了 OmniRoute 时才先走 `https://github.com/cheaper-inference/OmniRoute`（网关 `http://localhost:20128/v1`，模型 `auto`）；否则直接走免密钥在线 AI（Kilo Gateway 高速模型 `upstage/solar-mini-4-5-free`，备用 `reflection/beam-contributor` 与 Pollinations），**无需在本地部署任何服务**，在 GitHub Pages 线上即可直接使用；全部不可用时给出中文提示与 OmniRoute GitHub 说明链接，不影响普通搜索与播放。   - **播放控制与搜索**：播放 / 暂停、上一首 / 下一首、可拖动进度条、音量滑杆与一键静音；支持输入框搜索（歌名、歌手或标签）与 5 个快捷搜索标签（二次元、甜歌、古风、周杰伦、治愈），点击结果即可播放。音量、收藏与最近播放历史保存在本机 `peachy.v1.music`，刷新后自动恢复。
    - **本地旋律兜底**：没有网络、接口不可用、播放地址失效或被浏览器自动播放策略拦截时，用 Web Audio 振荡器按曲风合成 96 秒本地旋律，依然可以播放 / 暂停 / 切歌 / 调音量，不会出现点了没反应的情况。
    - **每周音乐快照**：`public/live-music/music.json` 由 `scripts/fetch-music.mjs` 从妖狐接口生成（酷狗 / Tidal / 网易云热歌榜合并去重 + 13 个标签歌曲池）。在线接口失败或网络不可用时，推荐与 TOP 排行榜自动回退到快照并标注「每周快照 / 每周自动更新快照」；快照歌曲的真实播放地址仍取不到时再切换本地旋律。
    - **二次元照片形象**：音乐盒顶部插画与用户页头像改为通过妖狐 `https://api.yaohud.cn/api/acg/adaptive` 获取（携带 `key`），兼容 JSON（优先 `image_url`，也支持 `url / image / imgurl / pic / base_api_url ...`）、纯文本链接与 `image/*` 图片流多种返回格式；链接缓存上限 7 天（`peachy.v1.acg.image`），同时遵循接口返回的 `expire_seconds` / `expire_time`（如签名图片链接约 180 秒）提前 10 秒自动重新获取；图片地址失效时强制重取一次，接口不可用或没有返回图片时自动回退到自绘紫发猫耳少女 SVG 插画（`AnimeGirl`）与用户页花朵图标。
 10. **记录页「恶魔娘 · 川渝开骂」**
     - **只保留恶魔娘 3D 立体形象**：记录页完全重做，移除天使娘、输入页与旧版方言记录列表；恶魔娘形象来自妖狐二次元形象接口 `https://api.yaohud.cn/api/acg/adaptive`（携带 `key`，支持鼠标 / 触摸 3D 倾斜视差、漂浮、光环、点击随机开骂），接口不可用或图片加载失败时自动回退到自绘的 3D 立体恶魔娘 SVG（`DemonMascot3D`，圆润软萌的立体光泽、小恶魔角 / 翅膀 / 尾巴，说话时张嘴摇晃）。
-    - **接入 AI（OmniRoute + 免部署在线 AI）**：恶魔娘通过 `src/lib/omniroute.js` 的 `askDemonAi` 获取回复：优先使用配置的 OmniRoute 网关（默认 `http://localhost:20128/v1/chat/completions`，模型 `auto`，可在 `peachy.v1.omniroute` 配置地址 / 密钥 / 模型），网关未启动或不可达时自动切换到免密钥在线 AI（Kilo Gateway 免费模型，备用 Pollinations），**无需在本地部署任何服务**，线上打开即可直接与恶魔娘对话并朗读；全部不可用时自动切换本地人格并给出中文提示，网络恢复后自动重连。状态标签会显示「OmniRoute 已响应 / 在线 AI 已响应 / AI 离线 · 本地人格」。
+    - **接入 AI（OmniRoute + 免部署在线 AI）**：恶魔娘通过 `src/lib/omniroute.js` 的 `askDemonAi` 获取回复：只有在 `peachy.v1.omniroute` 显式配置过 OmniRoute 地址 / 密钥 / 模型时才先尝试 OmniRoute 网关（默认超时缩短到 2.5 秒，避免本机未启动时白等），否则直接调用免密钥在线 AI（Kilo Gateway 的 `upstage/solar-mini-4-5-free` 高速免推理模型，正文 1~2 秒返回；备用 `reflection/beam-contributor` 与 Pollinations），**无需在本地部署任何服务**。请求开启流式输出（SSE），聊天时会逐字显示回复，等回复结束再朗读；全部不可用时自动切换本地人格并给出中文提示，网络恢复后自动重连。状态标签会显示「OmniRoute 已响应 / 在线 AI 已响应 / AI 离线 · 本地人格」。
     - **按键一 · 川渝骂人方言**：合并四川话与重庆话的骂人语料并按文本去重，共 **600 条且全部不重复**（满足至少 300 条的要求），可按全部 / 四川话 / 重庆话筛选并分页加载；点击任意词条，恶魔娘立即用浏览器语音合成读出（四川话 / 重庆话均为 `zh-CN`），词条右侧小爱心可收藏到「我的下载」。
     - **按键二 · AI 连接**：单独列出 4 个可连接的 AI（OmniRoute、Ollama、通义千问 Qwen Code、Cherry Studio），每项显示用处与内存 / 磁盘占用；点击进入介绍页，展示它能帮你做什么、GitHub / 官网链接与「直接安装」按钮。点击直接安装后由接入的 AI 模拟自动下载并显示进度，完成后给出保存位置、需要内存、磁盘占用、安装命令与配置项、下载文件列表，并写入「我的下载 → 下载的 AI」。
     - **按键三 · 我的下载**：分为「收藏的方言」与「下载的 AI」两部分，刷新页面后仍保留（`localStorage`：`peachy.v1.record.favorites`、`peachy.v1.record.downloads`）。点击右上角「删除」会弹出确认框，点「确认删除」后一次性清空所有收藏的方言与已下载的 AI 文件记录，点「取消」则不做任何修改；也可以单独删除某一条收藏或某一个 AI。
@@ -158,7 +158,7 @@ git push -u origin main
 
 ```bash
 ```bash
-npm test          # Vitest：片库与地区归并、视频映射与随机换剧、主题对比度、数据源解析（含妖狐影视列表 / 详情与浏览器端直连搜索 / 详情获取）、播放进度、默认片源快照与地区归一化 / 备用线路、电影快照与 normalize / load / filter 工具、11 种方言语料数量 / 川渝骂人词条 600 条不重复 / 音乐分类、标签推导、妖狐接口（酷狗 / Tidal / 网易云）搜索与热门排行、标签推荐、每周音乐快照与推荐挑选、播放链接解析与换源、收藏与播放历史 / 二次元照片形象接口解析（image_url 优先、有效期）与 7 天 / 链接有效期缓存 / 卡通素材 / 本地存储 / 方言朗读 / AI 连接目录、OmniRoute 接入与免密钥在线 AI 自动切换、我的下载收藏与安装记录共 101 条
+npm test          # Vitest：片库与地区归并、视频映射与随机换剧、主题对比度、数据源解析（含妖狐影视列表 / 详情与浏览器端直连搜索 / 详情获取）、播放进度、默认片源快照与地区归一化 / 备用线路、电影快照与 normalize / load / filter 工具、11 种方言语料数量 / 川渝骂人词条 600 条不重复 / 音乐分类、标签推导、妖狐接口（酷狗 / Tidal / 网易云）搜索与热门排行、标签推荐、每周音乐快照与推荐挑选、播放链接解析与换源、收藏与播放历史 / 二次元照片形象接口解析（image_url 优先、有效期）与 7 天 / 链接有效期缓存 / 卡通素材 / 本地存储 / 方言朗读 / AI 连接目录、OmniRoute 接入、免密钥在线 AI 自动切换与流式输出、我的下载收藏与安装记录共 102 条
 npm run test:e2e  # Playwright：入口与次元音乐盒（推荐 / TOP排行榜 / 收藏 / 搜索 / 每周快照与本地旋律兜底）/ 二次元照片形象 2 条 / 恶魔娘记录页 3 条（3D 形象、川渝方言点读收藏、OmniRoute 对话、OmniRoute 不可用时自动切换免密钥在线 AI、AI 介绍与直接安装、我的下载确认删除）/ 网易云搜索与 AI 点歌 1 条 + 笔记本宽屏 2 条 + 手机视口与默认片源冒烟 11 条（含备用线路自动切换与视频搜索直连妖狐影视接口）+ 电影按键与电影片库 1 条，共 24 条
 ```
 
@@ -206,7 +206,7 @@ JSON 片单每个条目的字段：
 所有数据仅保存在当前浏览器，不会上传：
 
 - **记录页「我的下载」**：`peachy.v1.record.favorites` 保存收藏的川渝方言词条（`{ id, text, dialectId, dialect, savedAt }`），`peachy.v1.record.downloads` 保存已下载 AI 的安装记录（名称、版本、保存位置、磁盘 / 内存占用、配置、文件列表与时间）；点击删除并确认后会清空这两个键。
-- `peachy.v1.omniroute`：恶魔娘的 OmniRoute 网关配置（`{ baseUrl, apiKey, model }`，默认 `http://localhost:20128/v1` 与 `auto` 模型）；未配置远程网关时，网关不可达会自动改用免密钥在线 AI（Kilo Gateway / Pollinations），无需本地部署。
+- `peachy.v1.omniroute`：恶魔娘的 OmniRoute 网关配置（`{ baseUrl, apiKey, model }`，默认 `http://localhost:20128/v1` 与 `auto` 模型）；只有显式写入该配置后才会优先尝试 OmniRoute，否则直接使用免密钥在线 AI（Kilo Gateway 高速模型 / Pollinations），无需本地部署。
 - **IndexedDB 数据库 `peachy-tv-db`（版本 2）**：旧版记录页的方言数据库模块（`src/lib/recordDb.js`）与测试仍保留，用于旧数据迁移与导出能力；新记录页不再写入该数据库。
 - `peachy.v1.settings`：主题、外观、自动连播等设置
 - `peachy.v1.favorites`：追剧列表

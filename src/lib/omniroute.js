@@ -182,14 +182,21 @@ export async function askOmniroute(
 
 /**
  * 免密钥在线 AI（浏览器可直接跨域调用，无需本地部署）
- * Kilo Gateway 匿名免费模型额度约 200 次/小时；Pollinations 作为备用。
+ * 首选不输出推理过程的高速模型（正文 1~2 秒返回），并开启流式输出提升首字速度；
+ * Kilo Gateway 匿名免费额度约 200 次/小时，失败时依次尝试备用线路。
  */
 export const ONLINE_AI_ENDPOINTS = [
   {
     id: 'kilo',
-    label: 'Kilo 在线 AI',
+    label: '在线 AI',
     url: 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
-    model: 'nvidia/nemotron-3.5-lightning:free',
+    model: 'upstage/solar-mini-4-5-free',
+  },
+  {
+    id: 'kilo-beam',
+    label: '在线 AI 备用线路',
+    url: 'https://ai-gateway.kilo.ai/api/v1/chat/completions',
+    model: 'reflection/beam-contributor',
   },
   {
     id: 'pollinations',
@@ -199,12 +206,38 @@ export const ONLINE_AI_ENDPOINTS = [
   },
 ];
 
-export const OMNIROUTE_FALLBACK_TIMEOUT_MS = 6000;
+export const OMNIROUTE_FALLBACK_TIMEOUT_MS = 2500;
+
+export function hasCustomOmniroute(storage) {
+  const store = getStorage(storage);
+  if (!store) return false;
+  try {
+    const parsed = JSON.parse(store.getItem(OMNIROUTE_STORAGE_KEY) || 'null');
+    return Boolean(
+      parsed && typeof parsed === 'object' && (parsed.baseUrl || parsed.apiKey || parsed.model),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function deltaContentToText(content) {
+  if (Array.isArray(content)) {
+    return content.map((part) => (typeof part === 'string' ? part : part?.text || '')).join('');
+  }
+  return typeof content === 'string' ? content : '';
+}
+
+function extractStreamDelta(payload) {
+  const choice = payload?.choices?.[0];
+  const content = choice?.delta?.content ?? choice?.text ?? '';
+  return deltaContentToText(content);
+}
 
 async function requestOnlineEndpoint(
   endpoint,
   messages,
-  { fetchImpl, temperature = 0.8, timeoutMs = 20000, signal } = {},
+  { fetchImpl, temperature = 0.8, timeoutMs = 20000, signal, stream = true, onDelta } = {},
 ) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   let timedOut = false;
@@ -225,6 +258,11 @@ async function requestOnlineEndpoint(
     clearTimeout(timer);
     if (signal && onExternalAbort) signal.removeEventListener?.('abort', onExternalAbort);
   };
+  const abortError = () => {
+    const error = new Error('对话已取消');
+    error.name = 'AbortError';
+    return error;
+  };
   let response;
   try {
     response = await fetchImpl(endpoint.url, {
@@ -234,22 +272,18 @@ async function requestOnlineEndpoint(
         model: endpoint.model,
         messages: Array.isArray(messages) ? messages : [],
         temperature,
-        stream: false,
+        stream: Boolean(stream),
       }),
       signal: controller?.signal,
     });
   } catch {
     cleanup();
-    if (signal?.aborted) {
-      const abortError = new Error('对话已取消');
-      abortError.name = 'AbortError';
-      throw abortError;
-    }
+    if (signal?.aborted) throw abortError();
     if (timedOut) throw new Error(`${endpoint.label} 响应超时`);
     throw new Error(`${endpoint.label} 连接失败`);
   }
-  cleanup();
   if (!response || !response.ok) {
+    cleanup();
     let detail = '';
     try {
       const body = await response?.json?.();
@@ -261,6 +295,80 @@ async function requestOnlineEndpoint(
       `${endpoint.label} 返回异常（HTTP ${response?.status ?? '网络错误'}）${detail ? `：${detail}` : ''}`,
     );
   }
+  const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase();
+  const canStream =
+    stream &&
+    contentType.includes('text/event-stream') &&
+    response.body &&
+    typeof response.body.getReader === 'function';
+
+  if (canStream) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let text = '';
+    let streamError = '';
+    const append = (chunk) => {
+      if (!chunk) return;
+      text += chunk;
+      try {
+        onDelta?.(text, { provider: endpoint.id });
+      } catch {
+        // 回调异常不影响流式读取
+      }
+    };
+    const handleLine = (rawLine) => {
+      const line = String(rawLine || '').trim();
+      if (!line.startsWith('data:')) return;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') return;
+      try {
+        const parsed = JSON.parse(data);
+        if (parsed?.error) {
+          streamError = String(parsed.error.message || parsed.error);
+          return;
+        }
+        append(extractStreamDelta(parsed));
+      } catch {
+        // 忽略无法解析的 SSE 行
+      }
+    };
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let index;
+        while ((index = buffer.indexOf('\n')) >= 0) {
+          handleLine(buffer.slice(0, index));
+          buffer = buffer.slice(index + 1);
+        }
+        if (signal?.aborted) {
+          try {
+            await reader.cancel?.();
+          } catch {
+            // 忽略取消异常
+          }
+          break;
+        }
+      }
+      if (buffer.trim()) handleLine(buffer);
+    } catch {
+      cleanup();
+      if (signal?.aborted) throw abortError();
+      if (timedOut) throw new Error(`${endpoint.label} 响应超时`);
+      throw new Error(`${endpoint.label} 连接中断`);
+    }
+    cleanup();
+    if (signal?.aborted) throw abortError();
+    if (timedOut) throw new Error(`${endpoint.label} 响应超时`);
+    if (streamError) throw new Error(streamError);
+    const reply = text.trim();
+    if (!reply) throw new Error(`${endpoint.label} 没有返回内容`);
+    return reply;
+  }
+
+  cleanup();
   let payload;
   try {
     payload = await response.json();
@@ -272,6 +380,11 @@ async function requestOnlineEndpoint(
   }
   const reply = parseOmnirouteReply(payload);
   if (!reply) throw new Error(`${endpoint.label} 没有返回内容`);
+  try {
+    onDelta?.(reply, { provider: endpoint.id });
+  } catch {
+    // 忽略回调异常
+  }
   return reply;
 }
 
@@ -280,7 +393,14 @@ async function requestOnlineEndpoint(
  */
 export async function askOnlineAi(
   messages,
-  { fetchImpl = globalThis.fetch, temperature = 0.8, timeoutMs = 20000, signal } = {},
+  {
+    fetchImpl = globalThis.fetch,
+    temperature = 0.8,
+    timeoutMs = 20000,
+    signal,
+    stream = true,
+    onDelta,
+  } = {},
 ) {
   if (typeof fetchImpl !== 'function') throw new Error('当前环境不支持网络请求');
   const errors = [];
@@ -291,10 +411,12 @@ export async function askOnlineAi(
         temperature,
         timeoutMs,
         signal,
+        stream,
+        onDelta,
       });
       return { reply, provider: endpoint.id };
     } catch (error) {
-      if (signal?.aborted) throw error;
+      if (signal?.aborted || error?.name === 'AbortError') throw error;
       errors.push(error?.message || `${endpoint.label} 连接失败`);
     }
   }
@@ -302,26 +424,31 @@ export async function askOnlineAi(
 }
 
 /**
- * 恶魔娘统一 AI 入口：优先已配置的 OmniRoute 网关（如自建或远程地址），
- * 不可用时自动切到免密钥在线 AI，无需在本地部署任何服务。
+ * 恶魔娘统一 AI 入口：只有用户显式配置了 OmniRoute 网关时才先尝试 OmniRoute，
+ * 否则直接走免密钥在线 AI（不再探测 localhost，避免白等超时）。
  */
 export async function askDemonAi(
   messages,
-  { fetchImpl = globalThis.fetch, timeoutMs = 20000, signal, ...options } = {},
+  { fetchImpl = globalThis.fetch, timeoutMs = 20000, signal, tryOmniroute, storage, ...options } = {},
 ) {
   if (typeof fetchImpl !== 'function') throw new Error('当前环境不支持网络请求');
+  const shouldTryOmniroute =
+    tryOmniroute === true || (tryOmniroute !== false && hasCustomOmniroute(storage));
   let primaryError = null;
-  try {
-    const reply = await askOmniroute(messages, {
-      ...options,
-      fetchImpl,
-      signal,
-      timeoutMs: Math.min(Number(timeoutMs) || 20000, OMNIROUTE_FALLBACK_TIMEOUT_MS),
-    });
-    return { reply, provider: 'omniroute' };
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    primaryError = error;
+  if (shouldTryOmniroute) {
+    try {
+      const reply = await askOmniroute(messages, {
+        ...options,
+        storage,
+        fetchImpl,
+        signal,
+        timeoutMs: Math.min(Number(timeoutMs) || 20000, OMNIROUTE_FALLBACK_TIMEOUT_MS),
+      });
+      return { reply, provider: 'omniroute' };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      primaryError = error;
+    }
   }
   try {
     return await askOnlineAi(messages, {
@@ -329,12 +456,16 @@ export async function askDemonAi(
       timeoutMs,
       signal,
       temperature: options.temperature,
+      stream: options.stream,
+      onDelta: options.onDelta,
     });
   } catch (error) {
     if (signal?.aborted) throw error;
-    const primaryMessage = primaryError?.message || 'AI 连接失败';
+    if (!primaryError) {
+      throw new Error(`AI 暂时连不上：${error?.message || '网络异常'}`);
+    }
     throw new Error(
-      `AI 暂时连不上：${primaryMessage}；在线 AI 也暂不可用（${error?.message || '网络异常'}）`,
+      `AI 暂时连不上：${primaryError?.message || 'AI 连接失败'}；在线 AI 也暂不可用（${error?.message || '网络异常'}）`,
     );
   }
 }

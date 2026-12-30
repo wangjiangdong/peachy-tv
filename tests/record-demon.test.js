@@ -20,6 +20,7 @@ import {
   askOmniroute,
   askOnlineAi,
   buildOmnirouteChatUrl,
+  hasCustomOmniroute,
   normalizeBaseUrl,
   parseOmnirouteReply,
   parseSongSuggestions,
@@ -146,6 +147,8 @@ describe('ZWL：OmniRoute AI 接入', () => {
       apiKey: 'test-key',
       model: 'auto/fast',
     });
+    expect(hasCustomOmniroute(storage)).toBe(true);
+    expect(hasCustomOmniroute(createStorage())).toBe(false);
   });
 
   it('解析 OpenAI 兼容回复与歌单建议', () => {
@@ -239,7 +242,7 @@ describe('ZWL：OmniRoute AI 接入', () => {
 
   it('OmniRoute 不可用时自动切换免密钥在线 AI，无需本地部署', async () => {
     expect(ONLINE_AI_ENDPOINTS[0].url).toContain('ai-gateway.kilo.ai');
-    expect(ONLINE_AI_ENDPOINTS[1].url).toContain('text.pollinations.ai');
+    expect(ONLINE_AI_ENDPOINTS.at(-1).url).toContain('text.pollinations.ai');
     const calls = [];
     const fetchImpl = vi.fn(async (url, init) => {
       const value = String(url);
@@ -263,12 +266,13 @@ describe('ZWL：OmniRoute AI 接入', () => {
     const direct = await askDemonAi([{ role: 'user', content: '你好' }], {
       fetchImpl,
       storage: createStorage(),
+      tryOmniroute: true,
     });
     expect(direct).toEqual({ reply: '在线 AI 回复', provider: 'kilo' });
     expect(calls[0].url).toBe('http://localhost:20128/v1/chat/completions');
     expect(calls[1].url).toBe(ONLINE_AI_ENDPOINTS[0].url);
     expect(calls[1].body.model).toBe(ONLINE_AI_ENDPOINTS[0].model);
-    expect(calls[1].body.stream).toBe(false);
+    expect(calls[1].body.stream).toBe(true);
     expect(calls[1].body.messages).toEqual([{ role: 'user', content: '你好' }]);
 
     const failKilo = vi.fn(async (url) => {
@@ -281,6 +285,7 @@ describe('ZWL：OmniRoute AI 接入', () => {
     const fallback = await askDemonAi([{ role: 'user', content: '你好' }], {
       fetchImpl: failKilo,
       storage: createStorage(),
+      tryOmniroute: true,
     });
     expect(fallback).toEqual({ reply: '备用 AI 回复', provider: 'pollinations' });
 
@@ -293,6 +298,7 @@ describe('ZWL：OmniRoute AI 接入', () => {
     const primary = await askDemonAi([{ role: 'user', content: '你好' }], {
       fetchImpl: omnirouteFirst,
       storage: createStorage(),
+      tryOmniroute: true,
     });
     expect(primary).toEqual({ reply: 'OmniRoute 回复', provider: 'omniroute' });
     expect(omnirouteFirst).toHaveBeenCalledTimes(1);
@@ -319,6 +325,44 @@ describe('ZWL：OmniRoute AI 接入', () => {
         timeoutMs: 1500,
       }),
     ).rejects.toThrow('AI 暂时连不上');
+    expect(offline).toHaveBeenCalled();
+    expect(offline.mock.calls.every(([url]) => !String(url).includes('localhost:20128'))).toBe(true);
+  });
+
+  it('在线 AI 流式输出逐字回调，并优先使用高速免推理模型', async () => {
+    expect(ONLINE_AI_ENDPOINTS[0].model).toBe('upstage/solar-mini-4-5-free');
+    const deltas = [];
+    const calls = [];
+    const sse = [
+      'data: {"choices":[{"delta":{"role":"assistant"}}]}',
+      '',
+      'data: {"choices":[{"delta":{"reasoning":"thinking..."}}]}',
+      '',
+      'data: {"choices":[{"delta":{"content":"哼，"}}]}',
+      '',
+      'data: {"choices":[{"delta":{"content":"莫怄气！"}}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n');
+    const fetchImpl = vi.fn(async (url, init) => {
+      calls.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response(sse, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    });
+    const result = await askDemonAi([{ role: 'user', content: '好烦' }], {
+      fetchImpl,
+      storage: createStorage(),
+      onDelta: (partial, meta) => deltas.push({ partial, provider: meta?.provider }),
+    });
+    expect(result).toEqual({ reply: '哼，莫怄气！', provider: 'kilo' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(ONLINE_AI_ENDPOINTS[0].url);
+    expect(calls[0].body.stream).toBe(true);
+    expect(deltas.map((item) => item.partial)).toEqual(['哼，', '哼，莫怄气！']);
+    expect(deltas[0].provider).toBe('kilo');
   });
 });
 

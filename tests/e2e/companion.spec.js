@@ -563,6 +563,16 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
       }
     });
     await mockAcgImage(page);
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem(
+          'peachy.v1.omniroute',
+          JSON.stringify({ baseUrl: 'http://localhost:20128/v1', apiKey: '', model: 'auto' }),
+        );
+      } catch {
+        // 忽略存储不可用
+      }
+    });
     const aiCalls = [];
     await page.route('**/v1/chat/completions', async (route) => {
       const body = JSON.parse(route.request().postData() || '{}');
@@ -685,7 +695,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(page.locator('.demon-ai-note')).toHaveCount(0);
     expect(onlineCalls.length).toBeGreaterThan(0);
     expect(onlineCalls[0].url).toContain('ai-gateway.kilo.ai');
-    expect(onlineCalls[0].body.stream).toBe(false);
+    expect(onlineCalls[0].body.stream).toBe(true);
     expect(
       onlineCalls[0].body.messages.some(
         (message) => message.role === 'user' && message.content === '你在不在',
@@ -883,6 +893,16 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
           choices: [{ message: { content: '晴天 - 周杰伦\n稻香 - 周杰伦' } }],
         }),
       });
+    });
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem(
+          'peachy.v1.omniroute',
+          JSON.stringify({ baseUrl: 'http://localhost:20128/v1', apiKey: '', model: 'auto' }),
+        );
+      } catch {
+        // 忽略存储不可用
+      }
     });
     await page.goto('/');
     await page.locator('.entry-choice--game').click();
