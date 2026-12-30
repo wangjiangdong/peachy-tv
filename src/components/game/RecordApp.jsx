@@ -1,310 +1,345 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle,
   ArrowLeft,
   Check,
-  ChevronLeft,
   ChevronRight,
+  Cpu,
   Download,
+  ExternalLink,
   Flame,
+  FolderOpen,
+  HardDrive,
   Heart,
   LoaderCircle,
+  MessageCircle,
   MessagesSquare,
-  RefreshCw,
+  Package,
+  RotateCcw,
+  Send,
+  Sparkles,
   Trash2,
   Volume2,
   X,
 } from 'lucide-react';
-import CartoonCharacter from './CartoonCharacter';
 import ZwlLogo from '../ZwlLogo';
-import { DIALECTS, getDialect, pickDialectLine } from '../../data/dialects';
-import { speakDialectText, stopSpeaking } from '../../lib/speech';
+import DemonMascot3D from './DemonMascot3D';
+import { useAcgImage } from '../../hooks/useAcgImage';
+import { CHUANYU_SCOLD_PHRASES, getChuanyuScoldPhrases } from '../../data/dialects';
+import { AI_CATALOG, detectPlatform, getAi, getAiSavePath } from '../../data/ais';
 import {
-  buildRecordEntry,
-  clearRecords,
-  deleteRecord,
-  downloadRecordsFile,
-  listRecords,
-  saveRecord,
-} from '../../lib/recordDb';
+  DEMON_SYSTEM_PROMPT,
+  askOmniroute,
+} from '../../lib/omniroute';
+import {
+  buildAiDownloadRecord,
+  clearAllDownloads,
+  listAiDownloads,
+  listDialectFavorites,
+  removeAiDownload,
+  removeDialectFavorite,
+  saveAiDownload,
+  toggleDialectFavorite,
+} from '../../lib/recordDownloads';
+import { speakDialectText, stopSpeaking } from '../../lib/speech';
 
-const CHARACTERS = [
-  {
-    id: 'angel',
-    name: '天使娘',
-    badge: '暖心安慰',
-    tone: '温柔安慰',
-    icon: Heart,
-    hair: 'curly',
-    outfit: 'angelGown',
-    shoes: 'crystal',
-    accessory: 'angel',
-    idleExpression: 'happy',
-    idleAction: 'float',
-    idleLine: '累了就歇会儿，选个方言，我替你说句暖心话～',
-    clickExpression: 'love',
-    clickAction: 'heart',
-    clickLine: '怎么啦？想听哪里的方言安慰？',
-    savedLine: '嘿嘿，这句暖心话已经帮你记下来啦，想翻旧账随时来看～',
-    prompt: '软软地安慰你，给你加满元气～',
-    placeholder: '写一句想听的方言安慰～',
-    cta: '让天使娘安慰我',
-    sheetTitle: '找天使娘方言安慰',
-    actionLabel: '方言安慰',
-  },
-  {
-    id: 'demon',
-    name: '恶魔娘',
-    badge: '火力全开',
-    tone: '毒舌开骂',
-    icon: Flame,
-    hair: 'long',
-    outfit: 'demonGown',
-    shoes: 'boots',
-    accessory: 'demon',
-    idleExpression: 'angry',
-    idleAction: 'idle',
-    idleLine: '哼，谁惹你不开心了？报上方言，我替你骂回去！',
-    clickExpression: 'surprised',
-    clickAction: 'stomp',
-    clickLine: '喂喂，别戳我啦！要骂谁？先选方言！',
-    savedLine: '哼哼，火力全开的一句已经帮你记下来啦！',
-    prompt: '方言火力拉满，专治各种不服～',
-    placeholder: '选个方言，让恶魔娘替你痛快开骂～',
-    cta: '让恶魔娘开骂',
-    sheetTitle: '找恶魔娘方言骂人',
-    actionLabel: '方言骂人',
-  },
+const PAGE_SIZE = 40;
+const INSTALL_STEP_MS = 110;
+const INSTALL_THRESHOLD = 10;
+
+const FALLBACK_REPLIES = [
+  '哼，OmniRoute 现在没开机呢，先记在小本本上，等它上线我骂得更凶！',
+  '莫急莫急，本恶魔的 AI 大脑正在打盹，先手动替你吼一嗓子！',
+  '切，网关没开还想让我开麦？先把 OmniRoute 启动起来再说～',
 ];
 
+const INSTALL_STEPS = [
+  '检测本机环境与 Node 运行时',
+  '下载安装包与依赖文件',
+  '写入配置文件与启动参数',
+  '校验文件并保存到「我的下载」',
+];
+
+function formatInstallTime(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return '';
+  return date.toLocaleString('zh-CN', { hour12: false });
+}
+
+function stepIndexFor(progress) {
+  return Math.min(INSTALL_STEPS.length - 1, Math.floor(progress / 25));
+}
+
 export default function RecordApp({ onBack }) {
-  const [history, setHistory] = useState([]);
-  const [dbState, setDbState] = useState('loading');
-  const [bubbles, setBubbles] = useState(() => ({
-    angel: CHARACTERS[0].idleLine,
-    demon: CHARACTERS[1].idleLine,
-  }));
-  const [poses, setPoses] = useState(() => ({
-    angel: { expression: 'happy', action: 'float', key: 0 },
-    demon: { expression: 'angry', action: 'idle', key: 0 },
-  }));
-  const [activeId, setActiveId] = useState(null);
-  const [dialectId, setDialectId] = useState(DIALECTS[0].id);
-  const [draft, setDraft] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState('');
-  const [speakingId, setSpeakingId] = useState(null);
-  const timersRef = useRef({});
-
-  const activeMeta = useMemo(
-    () => CHARACTERS.find((item) => item.id === activeId) || null,
-    [activeId],
+  const { url: acgUrl, refresh: refreshAcg } = useAcgImage();
+  const [photoFailed, setPhotoFailed] = useState(false);
+  const [bubble, setBubble] = useState(
+    '哼，谁惹你不开心了？点我或者选一条川渝方言，我让 OmniRoute 替我骂回去！',
   );
-  const activeDialect = useMemo(() => getDialect(dialectId), [dialectId]);
-  const dialectIndex = useMemo(() => {
-    const index = DIALECTS.findIndex((item) => item.id === dialectId);
-    return index >= 0 ? index : 0;
-  }, [dialectId]);
+  const [aiMode, setAiMode] = useState('idle');
+  const [aiNote, setAiNote] = useState('');
+  const [chatDraft, setChatDraft] = useState('');
+  const [chatBusy, setChatBusy] = useState(false);
+  const [speakingKey, setSpeakingKey] = useState(null);
+  const [panel, setPanel] = useState(null);
+  const [scoldFilter, setScoldFilter] = useState('all');
+  const [scoldVisible, setScoldVisible] = useState(PAGE_SIZE);
+  const [scoldNow, setScoldNow] = useState('');
+  const [activeAiId, setActiveAiId] = useState(null);
+  const [install, setInstall] = useState({
+    aiId: '',
+    status: 'idle',
+    progress: 0,
+  });
+  const [favorites, setFavorites] = useState([]);
+  const [downloads, setDownloads] = useState([]);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const modelRef = useRef(null);
+  const panelRef = useRef(null);
 
-  const refreshHistory = useCallback(async () => {
-    const records = await listRecords();
-    setHistory(records);
-    setDbState('ready');
-    return records;
+  const platform = useMemo(
+    () => detectPlatform(typeof navigator !== 'undefined' ? navigator.userAgent : ''),
+    [],
+  );
+  const activeAi = useMemo(() => (activeAiId ? getAi(activeAiId) : null), [activeAiId]);
+  const installedIds = useMemo(() => new Set(downloads.map((item) => item.id)), [downloads]);
+  const favoriteIds = useMemo(() => new Set(favorites.map((item) => item.id)), [favorites]);
+  const scoldBase = useMemo(() => getChuanyuScoldPhrases(scoldFilter), [scoldFilter]);
+  const scoldList = useMemo(() => scoldBase.slice(0, scoldVisible), [scoldBase, scoldVisible]);
+  const totalFiles = useMemo(
+    () => downloads.reduce((sum, item) => sum + (item.files?.length || 0), 0),
+    [downloads],
+  );
+  const activeDownload = activeAi ? downloads.find((item) => item.id === activeAi.id) : null;
+  const showPhoto = Boolean(acgUrl) && !photoFailed;
+
+  const refreshStore = useCallback(() => {
+    setFavorites(listDialectFavorites());
+    setDownloads(listAiDownloads());
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const records = await listRecords();
-        if (!cancelled) {
-          setHistory(records);
-          setDbState('ready');
-        }
-      } catch {
-        if (!cancelled) setDbState('error');
-      }
-    })();
+    refreshStore();
     return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(
-    () => () => {
-      Object.values(timersRef.current).forEach((timer) => clearTimeout(timer));
       stopSpeaking();
+    };
+  }, [refreshStore]);
+
+  useEffect(() => {
+    if (panel) {
+      panelRef.current?.focus?.();
+    }
+  }, [panel]);
+
+  useEffect(() => {
+    if (install.status !== 'installing' || !install.aiId) return undefined;
+    const timer = setInterval(() => {
+      setInstall((prev) =>
+        prev.status === 'installing'
+          ? { ...prev, progress: Math.min(100, prev.progress + INSTALL_THRESHOLD) }
+          : prev,
+      );
+    }, INSTALL_STEP_MS);
+    return () => clearInterval(timer);
+  }, [install.status, install.aiId]);
+
+  useEffect(() => {
+    if (install.status !== 'installing' || install.progress < 100 || !install.aiId) return;
+    const ai = getAi(install.aiId);
+    if (ai) {
+      const record = buildAiDownloadRecord(ai, { platform });
+      if (record) saveAiDownload(record);
+      setDownloads(listAiDownloads());
+    }
+    setInstall((prev) => ({ ...prev, status: 'done', progress: 100 }));
+  }, [install.status, install.progress, install.aiId, platform]);
+
+  const speak = useCallback(
+    (text, dialectId, key, options = {}) => {
+      const content = String(text ?? '').trim();
+      if (!content) return;
+      if (speakingKey === key) {
+        stopSpeaking();
+        setSpeakingKey(null);
+        return;
+      }
+      stopSpeaking();
+      setSpeakingKey(key);
+      const started = speakDialectText(content, {
+        dialectId,
+        rate: options.rate ?? 0.98,
+        pitch: options.pitch ?? 1.08,
+        onEnd: () => setSpeakingKey((current) => (current === key ? null : current)),
+      });
+      if (!started) {
+        setSpeakingKey(null);
+        setBubble('当前设备不支持朗读，换用 Edge / Chrome 浏览器试试～');
+      }
+    },
+    [speakingKey],
+  );
+
+  const handlePhraseClick = useCallback(
+    (phrase) => {
+      setScoldNow(phrase.text);
+      setBubble(phrase.text);
+      speak(phrase.text, phrase.dialectId, `phrase-${phrase.id}`);
+    },
+    [speak],
+  );
+
+  const handleDemonClick = useCallback(() => {
+    if (!CHUANYU_SCOLD_PHRASES.length) return;
+    const phrase =
+      CHUANYU_SCOLD_PHRASES[Math.floor(Math.random() * CHUANYU_SCOLD_PHRASES.length)];
+    setScoldNow(phrase.text);
+    setBubble(phrase.text);
+    speak(phrase.text, phrase.dialectId, `phrase-${phrase.id}`);
+  }, [speak]);
+
+  const handleToggleFavorite = useCallback(
+    (phrase) => {
+      const next = toggleDialectFavorite(phrase);
+      setFavorites(next);
+      setBubble(
+        next.some((item) => item.id === phrase.id)
+          ? '哼哼，这句我替你收进「我的下载」啦！'
+          : '行吧，这句先不收藏了～',
+      );
     },
     [],
   );
 
-  const stopSpeech = useCallback(() => {
-    stopSpeaking();
-    setSpeakingId(null);
+  const handleRemoveFavorite = useCallback((id) => {
+    setFavorites(removeDialectFavorite(id));
   }, []);
 
-  const handleSpeak = useCallback(
-    (text, speechDialectId, key) => {
-      const content = String(text ?? '').trim();
-      if (!content) return;
-      if (speakingId === key) {
-        stopSpeaking();
-        setSpeakingId(null);
-        return;
-      }
-      setSpeakingId(key);
-      const started = speakDialectText(content, {
-        dialectId: speechDialectId,
-        onEnd: () => setSpeakingId((current) => (current === key ? null : current)),
-      });
-      if (!started) {
-        setSpeakingId((current) => (current === key ? null : current));
-        setBubbles((prev) => ({
-          ...prev,
-          angel: '当前设备不支持朗读，换用 Edge / Chrome 浏览器试试～',
-        }));
-      }
-    },
-    [speakingId],
-  );
-
-  const setPose = useCallback((id, expression, action) => {
-    setPoses((prev) => ({
-      ...prev,
-      [id]: { expression, action, key: prev[id].key + 1 },
-    }));
-    clearTimeout(timersRef.current[id]);
-    timersRef.current[id] = setTimeout(() => {
-      const meta = CHARACTERS.find((item) => item.id === id);
-      if (!meta) return;
-      setPoses((prev) => ({
-        ...prev,
-        [id]: { expression: meta.idleExpression, action: meta.idleAction, key: prev[id].key + 1 },
-      }));
-    }, 2600);
+  const handleRemoveAi = useCallback((aiId) => {
+    setDownloads(removeAiDownload(aiId));
   }, []);
 
-  const openSheet = useCallback(
-    (id) => {
-      const meta = CHARACTERS.find((item) => item.id === id);
-      if (!meta) return;
-      stopSpeaking();
-      setSpeakingId(null);
-      setBubbles((prev) => ({ ...prev, [id]: meta.clickLine }));
-      setPose(id, meta.clickExpression, meta.clickAction);
-      setActiveId(id);
-      setDraft(pickDialectLine({ dialectId, target: id }));
-      setError('');
-      setSaved(false);
-      setSaving(false);
+  const handleChat = useCallback(
+    async (event) => {
+      event.preventDefault();
+      const content = chatDraft.trim();
+      if (!content || chatBusy) return;
+      setChatBusy(true);
+      setAiNote('');
+      setBubble('恶魔娘正在想怎么回你…');
+      try {
+        const reply = await askOmniroute([
+          { role: 'system', content: DEMON_SYSTEM_PROMPT },
+          { role: 'user', content },
+        ]);
+        setAiMode('online');
+        setBubble(reply);
+        setScoldNow('');
+        speak(reply, 'sichuan', 'chat', { pitch: 1.14 });
+      } catch (error) {
+        setAiMode('offline');
+        const fallback = FALLBACK_REPLIES[Math.floor(Math.random() * FALLBACK_REPLIES.length)];
+        setBubble(fallback);
+        setAiNote(error?.message || 'OmniRoute 暂时连接不上');
+      } finally {
+        setChatBusy(false);
+        setChatDraft('');
+      }
     },
-    [dialectId, setPose],
+    [chatBusy, chatDraft, speak],
   );
 
-  const closeSheet = useCallback(() => {
-    if (saving) return;
+  const openPanel = useCallback((next) => {
     stopSpeaking();
-    setSpeakingId(null);
-    setActiveId(null);
-    setError('');
-    setSaved(false);
-  }, [saving]);
-
-  const selectDialect = (nextId) => {
-    if (!activeId) return;
-    stopSpeech();
-    setDialectId(nextId);
-    setDraft(pickDialectLine({ dialectId: nextId, target: activeId }));
-    setError('');
-  };
-
-  // 左右小箭头按固定顺序切换方言：右箭头下一个，左箭头上一个，循环列表
-  const stepDialect = (step) => {
-    if (!activeId) return;
-    const nextIndex = (dialectIndex + step + DIALECTS.length) % DIALECTS.length;
-    selectDialect(DIALECTS[nextIndex].id);
-  };
-
-  const refreshLine = () => {
-    if (!activeId) return;
-    stopSpeech();
-    setDraft(pickDialectLine({ dialectId, target: activeId, previous: draft.trim() }));
-    setError('');
-  };
-
-  const submitRecord = async () => {
-    if (!activeId || saving) return;
-    const content = draft.trim();
-    if (!content) {
-      setError('先写一句再保存吧～');
-      return;
+    setSpeakingKey(null);
+    setPanel(next);
+    setConfirmOpen(false);
+    if (next === 'scold') {
+      setScoldVisible(PAGE_SIZE);
     }
-    setSaving(true);
-    setError('');
-    try {
-      await saveRecord(buildRecordEntry({ target: activeId, content, dialectId }));
-      await refreshHistory();
-      setSaved(true);
-      const meta = CHARACTERS.find((item) => item.id === activeId);
-      setBubbles((prev) => ({ ...prev, [activeId]: meta?.savedLine || '已经帮你记下来啦～' }));
-      setPose(activeId, meta?.clickExpression || 'happy', meta?.clickAction || 'heart');
-    } catch (err) {
-      setError(err?.message || '保存失败，请稍后再试');
-    } finally {
-      setSaving(false);
+    if (next === 'ai') {
+      setActiveAiId(null);
     }
-  };
+  }, []);
 
-  const handleSubmit = (event) => {
-    event.preventDefault();
-    submitRecord();
-  };
+  const closePanel = useCallback(() => {
+    setPanel(null);
+    setConfirmOpen(false);
+  }, []);
 
-  const handleAgain = () => {
-    if (!activeId) return;
-    stopSpeech();
-    setSaved(false);
-    setError('');
-    setDraft(pickDialectLine({ dialectId, target: activeId }));
-  };
+  const openAiDetail = useCallback(
+    (aiId) => {
+      setActiveAiId(aiId);
+      setInstall((prev) => (prev.aiId === aiId ? prev : { aiId: '', status: 'idle', progress: 0 }));
+    },
+    [],
+  );
 
-  const handleDelete = async (id) => {
-    try {
-      await deleteRecord(id);
-      await refreshHistory();
-    } catch {
-      setBubbles((prev) => ({ ...prev, angel: '删除没有成功，请稍后再试～' }));
-    }
-  };
+  const startInstall = useCallback((ai) => {
+    if (!ai) return;
+    setInstall({ aiId: ai.id, status: 'installing', progress: 0 });
+    setBubble(`OmniRoute 正在协助安装 ${ai.name}，马上就好…`);
+  }, []);
 
-  const handleClear = async () => {
-    if (!history.length) return;
-    const confirmed =
-      typeof window === 'undefined' || typeof window.confirm !== 'function'
-        ? true
-        : window.confirm('确定清空全部方言记录吗？此操作不能恢复。');
-    if (!confirmed) return;
-    try {
-      await clearRecords();
-      await refreshHistory();
-    } catch {
-      setBubbles((prev) => ({ ...prev, angel: '清空没有成功，请稍后再试～' }));
-    }
-  };
+  const requestDeleteAll = useCallback(() => {
+    if (!favorites.length && !downloads.length) return;
+    setConfirmOpen(true);
+  }, [favorites.length, downloads.length]);
 
-  const handleExport = () => {
-    if (!history.length) return;
-    downloadRecordsFile(history, 'json');
-    setBubbles((prev) => ({
-      ...prev,
-      angel: `已把 ${history.length} 条方言记录导出成文件，可以在下载目录查看～`,
-    }));
-  };
+  const confirmDeleteAll = useCallback(() => {
+    clearAllDownloads();
+    setFavorites([]);
+    setDownloads([]);
+    setConfirmOpen(false);
+    setBubble('哼哼，收藏的方言和下载的 AI 文件全都清干净啦！');
+  }, []);
+
+  const handleTilt = useCallback((event) => {
+    const node = modelRef.current;
+    if (!node) return;
+    const rect = node.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const x = (event.clientX - rect.left) / rect.width - 0.5;
+    const y = (event.clientY - rect.top) / rect.height - 0.5;
+    node.style.setProperty('--tilt-y', `${(x * 18).toFixed(2)}deg`);
+    node.style.setProperty('--tilt-x', `${(-y * 14).toFixed(2)}deg`);
+  }, []);
+
+  const resetTilt = useCallback(() => {
+    const node = modelRef.current;
+    if (!node) return;
+    node.style.setProperty('--tilt-y', '0deg');
+    node.style.setProperty('--tilt-x', '0deg');
+  }, []);
+
+  const handleRefreshPhoto = useCallback(async () => {
+    setPhotoFailed(false);
+    const next = await refreshAcg();
+    if (!next) setPhotoFailed(true);
+  }, [refreshAcg]);
+
+  const aiModeLabel =
+    aiMode === 'online'
+      ? 'OmniRoute 已响应'
+      : aiMode === 'offline'
+        ? 'OmniRoute 离线 · 本地人格'
+        : chatBusy
+          ? 'OmniRoute 思考中…'
+          : 'OmniRoute AI 已接入';
+
+  const scoldCounts = useMemo(
+    () => ({
+      all: CHUANYU_SCOLD_PHRASES.length,
+      sichuan: CHUANYU_SCOLD_PHRASES.filter((item) => item.dialectId === 'sichuan').length,
+      chongqing: CHUANYU_SCOLD_PHRASES.filter((item) => item.dialectId === 'chongqing').length,
+    }),
+    [],
+  );
+
+  const installActive = install.status === 'installing';
+  const installDone = install.status === 'done' && activeAi && install.aiId === activeAi.id;
 
   return (
-    <div className="record-shell">
+    <div className="record-shell record-shell--demon">
       <header className="game-topbar">
         <button type="button" className="game-back" onClick={onBack} aria-label="返回入口">
           <ArrowLeft size={18} />
@@ -313,343 +348,716 @@ export default function RecordApp({ onBack }) {
         <div className="game-brand">
           <ZwlLogo className="game-brand__logo" decorative />
         </div>
-        <span
-          className="record-chip"
-          title={`${DIALECTS.length} 种方言，点击句子就能朗读`}
-        >
-          <MessagesSquare size={14} aria-hidden="true" />
-          <span>方言 {DIALECTS.length} 种</span>
+        <span className="record-chip" title="恶魔娘 · 川渝开骂 · OmniRoute AI">
+          <Flame size={14} aria-hidden="true" />
+          <span>恶魔娘</span>
         </span>
       </header>
 
-      <main className="record-main">
-        <section className="record-intro" aria-label="方言安慰与吐槽说明">
-          <p className="record-kicker">ZWL · DIALECT</p>
-          <h1>今天想听哪句方言？</h1>
+      <main className="record-main record-main--demon">
+        <section className="record-intro record-intro--demon" aria-label="恶魔娘说明">
+          <p className="record-kicker">ZWL · DEMON × OMNIROUTE</p>
+          <h1>恶魔娘 · 川渝开骂</h1>
           <p>
-            选一种方言：让天使娘温柔安慰你，或让恶魔娘替你痛快开骂；点句子就能朗读，写好的句子会帮你记下来，想翻旧账随时来看。
+            恶魔娘已接入 OmniRoute AI：点她或点一条川渝方言，她会用声音替你骂出来；收藏的方言和安装的
+            AI 都会存进「我的下载」。
           </p>
         </section>
 
+        <section
+          className="demon-stage"
+          aria-label="恶魔娘 3D 立体形象"
+          data-testid="demon-stage"
+          data-visual={showPhoto ? 'acg' : 'mascot'}
+        >
+          <span className="demon-ai-chip" data-status={aiMode} title="恶魔娘由 OmniRoute AI 驱动">
+            <Sparkles size={13} aria-hidden="true" />
+            {aiModeLabel}
+          </span>
+
+          <div className="demon-bubble" role="status" aria-live="polite">
+            <MessageCircle size={14} aria-hidden="true" />
+            <span>{bubble}</span>
+          </div>
+
+          <div
+            className="demon-stage__model"
+            ref={modelRef}
+            onPointerMove={handleTilt}
+            onPointerLeave={resetTilt}
+            data-visual={showPhoto ? 'acg' : 'mascot'}
+          >
+            <span className="demon-3d__ring demon-3d__ring--1" aria-hidden="true" />
+            <span className="demon-3d__ring demon-3d__ring--2" aria-hidden="true" />
+            <button
+              type="button"
+              className="demon-figure"
+              onClick={handleDemonClick}
+              aria-label="点击恶魔娘随机骂一句川渝方言"
+              title="点我随机骂一句"
+            >
+              {showPhoto ? (
+                <img
+                  className="demon-photo"
+                  src={acgUrl}
+                  alt="恶魔娘 3D 立体二次元形象"
+                  referrerPolicy="no-referrer"
+                  draggable="false"
+                  onError={() => setPhotoFailed(true)}
+                />
+              ) : (
+                <DemonMascot3D speaking={Boolean(speakingKey)} />
+              )}
+            </button>
+            <span className="demon-3d__ground" aria-hidden="true" />
+          </div>
+
+          <div className="demon-stage__foot">
+            <p className="demon-name">
+              <strong>恶魔娘</strong>
+              <span>3D 立体形象 · OmniRoute AI</span>
+            </p>
+            <button
+              type="button"
+              className="demon-refresh"
+              onClick={handleRefreshPhoto}
+              aria-label="换一张 3D 立体形象"
+            >
+              <RotateCcw size={12} aria-hidden="true" /> 换一张
+            </button>
+          </div>
+
+          <form className="demon-chat" onSubmit={handleChat}>
+            <label className="sr-only" htmlFor="demon-chat-input">
+              跟恶魔娘说句话
+            </label>
+            <input
+              id="demon-chat-input"
+              type="text"
+              value={chatDraft}
+              onChange={(event) => setChatDraft(event.target.value)}
+              placeholder="跟恶魔娘说句话，OmniRoute 会替她回答…"
+              maxLength={120}
+              disabled={chatBusy}
+              autoComplete="off"
+            />
+            <button
+              type="submit"
+              className="demon-chat__send"
+              disabled={chatBusy || !chatDraft.trim()}
+            >
+              {chatBusy ? (
+                <LoaderCircle size={15} className="spin" aria-hidden="true" />
+              ) : (
+                <Send size={15} aria-hidden="true" />
+              )}
+              发送
+            </button>
+          </form>
+          {aiNote ? (
+            <p className="demon-ai-note" role="note">
+              {aiNote}（不会影响方言朗读，启动 OmniRoute 后会自动恢复 AI 对话）
+            </p>
+          ) : null}
+        </section>
+
+        <nav className="record-actions" aria-label="恶魔娘功能按键">
+          <button
+            type="button"
+            className="record-action record-action--scold"
+            data-action="scold"
+            onClick={() => openPanel('scold')}
+          >
+            <span className="record-action__icon" aria-hidden="true">
+              <MessagesSquare size={22} />
+            </span>
+            <span className="record-action__text">
+              <strong>川渝骂人方言</strong>
+              <em>{scoldCounts.all} 条不重复 · 点词条恶魔娘就读出来</em>
+            </span>
+            <span className="record-action__count">{scoldCounts.all}</span>
+            <ChevronRight size={18} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className="record-action record-action--ai"
+            data-action="ai"
+            onClick={() => openPanel('ai')}
+          >
+            <span className="record-action__icon" aria-hidden="true">
+              <Sparkles size={22} />
+            </span>
+            <span className="record-action__text">
+              <strong>AI 连接</strong>
+              <em>OmniRoute 等 {AI_CATALOG.length} 个 AI 的用处、链接与直接安装</em>
+            </span>
+            <span className="record-action__count">{AI_CATALOG.length}</span>
+            <ChevronRight size={18} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className="record-action record-action--downloads"
+            data-action="downloads"
+            onClick={() => openPanel('downloads')}
+          >
+            <span className="record-action__icon" aria-hidden="true">
+              <Download size={22} />
+            </span>
+            <span className="record-action__text">
+              <strong>我的下载</strong>
+              <em>
+                收藏的方言 {favorites.length} 条 · 下载的 AI {downloads.length} 个
+              </em>
+            </span>
+            <span className="record-action__count">{favorites.length + downloads.length}</span>
+            <ChevronRight size={18} aria-hidden="true" />
+          </button>
+        </nav>
+
         <p className="record-disclaimer">
           <MessagesSquare size={13} aria-hidden="true" />
-          纯属搞笑吐槽与暖心安慰，不针对具体的人，也别往心里去哦～
+          纯属搞笑吐槽，不针对具体的人；点击方言词条会调用浏览器语音朗读，恶魔娘的 AI 回复来自 OmniRoute。
         </p>
-
-        <div className="record-duo">
-          {CHARACTERS.map((meta) => {
-            const pose = poses[meta.id];
-            const Icon = meta.icon;
-            return (
-              <section
-                key={meta.id}
-                className={`record-card record-card--${meta.id}`}
-                aria-label={`${meta.name} · ${meta.badge}`}
-                data-target={meta.id}
-              >
-                <div className="record-card__head">
-                  <span className="record-card__badge">
-                    <Icon size={13} aria-hidden="true" />
-                    {meta.badge}
-                  </span>
-                  <h2>{meta.name}</h2>
-                </div>
-                <div className="record-card__stage">
-                  <div className={`record-bubble ${meta.id === 'demon' ? 'record-bubble--demon' : ''}`}>
-                    {bubbles[meta.id]}
-                  </div>
-                  <CartoonCharacter
-                    hair={meta.hair}
-                    outfit={meta.outfit}
-                    shoes={meta.shoes}
-                    accessory={meta.accessory}
-                    expression={pose.expression}
-                    action={pose.action}
-                    actionKey={pose.key}
-                    onClick={() => openSheet(meta.id)}
-                    ariaLabel={`点击${meta.name}${meta.actionLabel}`}
-                  />
-                </div>
-                <p className="record-card__hint">{meta.prompt}</p>
-                <button
-                  type="button"
-                  className={`record-write-btn record-write-btn--${meta.id}`}
-                  onClick={() => openSheet(meta.id)}
-                >
-                  <MessagesSquare size={15} aria-hidden="true" />
-                  {meta.cta}
-                </button>
-              </section>
-            );
-          })}
-        </div>
-
-        <section
-          className="record-history"
-          aria-label="方言记录"
-          data-db-state={dbState}
-          data-testid="record-db"
-        >
-          <div className="record-history__head">
-            <h2>
-              <MessagesSquare size={15} aria-hidden="true" /> 方言记录
-            </h2>
-            <span>{history.length} 条</span>
-          </div>
-          <div className="record-db-bar">
-            <span className="record-db-bar__name">保存在当前设备 · 可随时导出</span>
-            <div className="record-db-bar__actions">
-              <button
-                type="button"
-                className="record-db-action"
-                onClick={handleExport}
-                disabled={!history.length}
-                aria-label="导出记录文件"
-              >
-                <Download size={13} aria-hidden="true" /> 导出文件
-              </button>
-              <button
-                type="button"
-                className="record-db-action record-db-action--danger"
-                onClick={handleClear}
-                disabled={!history.length}
-                aria-label="清空方言记录"
-              >
-                <Trash2 size={13} aria-hidden="true" /> 清空
-              </button>
-            </div>
-          </div>
-          {history.length > 0 ? (
-            <ul>
-              {history.map((item) => {
-                const meta = CHARACTERS.find((entry) => entry.id === item.target) || CHARACTERS[0];
-                return (
-                  <li
-                    key={item.id}
-                    className={`record-history__item record-history__item--${item.target}`}
-                    data-record-id={item.id}
-                    data-dialect={item.dialectId}
-                  >
-                    <div className="record-history__meta">
-                      <span className="record-history__who">
-                        <strong>{meta.name}</strong>
-                        <em>{item.dialect}</em>
-                      </span>
-                      <span>{item.time}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className={`record-history__speak ${speakingId === item.id ? 'is-speaking' : ''}`}
-                      onClick={() => handleSpeak(item.content, item.dialectId, item.id)}
-                      aria-label={`朗读这条${item.dialect}方言记录：${item.content}`}
-                      title="点击朗读"
-                      data-speaking={speakingId === item.id ? 'true' : undefined}
-                    >
-                      <span className="record-history__say">{item.content}</span>
-                      <Volume2 size={14} aria-hidden="true" className="record-history__say-icon" />
-                    </button>
-                    <div className="record-history__foot">
-                      <span className="record-history__tag">
-                        <Check size={11} aria-hidden="true" /> 已保存 · {item.style}
-                      </span>
-                      <button
-                        type="button"
-                        className="record-history__delete"
-                        onClick={() => handleDelete(item.id)}
-                        aria-label={`删除这条${meta.name}的方言记录`}
-                      >
-                        <Trash2 size={12} aria-hidden="true" /> 删除
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="record-history__empty">
-              {dbState === 'loading'
-                ? '正在读取记录…'
-                : '还没有方言记录，让天使娘或恶魔娘说一句试试～'}
-            </p>
-          )}
-        </section>
       </main>
 
-      {activeMeta ? (
-        <div className="record-overlay" role="presentation" onClick={closeSheet}>
+      {panel ? (
+        <div className="record-overlay" role="presentation" onClick={closePanel}>
           <div
-            className={`record-sheet record-sheet--${activeMeta.id}`}
+            className={`record-sheet record-sheet--${panel}`}
             role="dialog"
             aria-modal="true"
             aria-labelledby="record-sheet-title"
+            tabIndex={-1}
+            ref={panelRef}
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="record-sheet__head">
-              <div>
-                <p className="record-sheet__kicker">
-                  {activeMeta.badge} · {activeMeta.tone}
-                </p>
-                <h2 id="record-sheet-title">{activeMeta.sheetTitle}</h2>
-              </div>
-              <button
-                type="button"
-                className="record-sheet__close"
-                onClick={closeSheet}
-                aria-label="关闭输入页"
-                disabled={saving}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {saved ? (
-              <div className="record-sent record-saved" role="status" aria-live="polite">
-                <span className="record-sent__icon" aria-hidden="true">
-                  <Check size={26} strokeWidth={3} />
-                </span>
-                <h3>已经保存好啦！</h3>
-                <p>
-                  {activeMeta.name}用「{activeDialect.name}」说了一句，已经帮你记下来啦。
-                </p>
-                <p className="record-saved__quote">
+            {panel === 'scold' ? (
+              <>
+                <div className="record-sheet__head">
+                  <div>
+                    <p className="record-sheet__kicker">DEMON · CHUANYU</p>
+                    <h2 id="record-sheet-title">川渝骂人方言</h2>
+                    <p className="scold-summary">
+                      共 <strong>{scoldCounts.all}</strong> 条 · 四川话 {scoldCounts.sichuan} 条 +
+                      重庆话 {scoldCounts.chongqing} 条 · 已全部去重
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    className={`record-saved__speak ${speakingId === 'saved' ? 'is-speaking' : ''}`}
-                    onClick={() => handleSpeak(draft, dialectId, 'saved')}
-                    aria-label="点击朗读这句方言"
-                    title="点击朗读"
+                    className="record-sheet__close"
+                    onClick={closePanel}
+                    aria-label="关闭川渝方言"
                   >
-                    <span>「{draft.trim()}」</span>
-                    <Volume2 size={14} aria-hidden="true" />
-                  </button>
-                </p>
-                <div className="record-sent__actions">
-                  <button type="button" className="record-ghost" onClick={handleAgain}>
-                    再来一句
-                  </button>
-                  <button type="button" className="record-primary" onClick={closeSheet}>
-                    完成
+                    <X size={18} />
                   </button>
                 </div>
-              </div>
-            ) : (
-              <form className="record-form" onSubmit={handleSubmit}>
-                <p className="record-sheet__hint">
-                  {activeMeta.prompt} 用左右小箭头换方言，不满意就点「换一句」、直接改字，或点「朗读」听它念出来。
-                </p>
 
-                <div className="dialect-section">
-                  <span className="dialect-section__label">
-                    选择方言 <b>{DIALECTS.length}</b> 种
+                <div className="scold-now" data-speaking={speakingKey ? 'true' : undefined}>
+                  <Volume2 size={15} aria-hidden="true" />
+                  <span>
+                    {scoldNow
+                      ? `恶魔娘正在读：${scoldNow}`
+                      : '点下面任意一条，恶魔娘就会用川渝腔读出来～'}
                   </span>
-                  <div className="dialect-nav" role="group" aria-label="切换方言">
+                </div>
+
+                <div className="scold-filters" role="group" aria-label="川渝方言筛选">
+                  {[
+                    { id: 'all', label: `全部 ${scoldCounts.all}` },
+                    { id: 'sichuan', label: `四川话 ${scoldCounts.sichuan}` },
+                    { id: 'chongqing', label: `重庆话 ${scoldCounts.chongqing}` },
+                  ].map((item) => (
                     <button
+                      key={item.id}
                       type="button"
-                      className="dialect-arrow dialect-arrow--prev"
-                      onClick={() => stepDialect(-1)}
-                      aria-label="上一个方言"
-                      title="上一个方言"
+                      className={`chip ${scoldFilter === item.id ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setScoldFilter(item.id);
+                        setScoldVisible(PAGE_SIZE);
+                      }}
+                      aria-pressed={scoldFilter === item.id}
                     >
-                      <ChevronLeft size={20} aria-hidden="true" />
+                      {item.label}
                     </button>
-                    <div
-                      className="dialect-current"
-                      role="status"
-                      aria-live="polite"
-                      data-dialect-id={activeDialect.id}
-                      style={{ '--dialect-color': activeDialect.color }}
-                    >
-                      <strong>{activeDialect.name}</strong>
-                      <span>
-                        {activeDialect.region} · {dialectIndex + 1} / {DIALECTS.length}
-                      </span>
-                    </div>
+                  ))}
+                </div>
+
+                <ul className="scold-list" aria-label="川渝骂人方言词条">
+                  {scoldList.map((phrase) => {
+                    const active = speakingKey === `phrase-${phrase.id}`;
+                    const favorited = favoriteIds.has(phrase.id);
+                    return (
+                      <li
+                        key={phrase.id}
+                        className={`scold-item ${active ? 'is-speaking' : ''}`}
+                        data-phrase-id={phrase.id}
+                        data-dialect={phrase.dialectId}
+                      >
+                        <button
+                          type="button"
+                          className="scold-item__speak"
+                          onClick={() => handlePhraseClick(phrase)}
+                          aria-label={`朗读${phrase.dialect}：${phrase.text}`}
+                          title="点击让恶魔娘读出来"
+                        >
+                          <span className="scold-item__dialect">{phrase.dialect}</span>
+                          <span className="scold-item__text">{phrase.text}</span>
+                          {active ? (
+                            <span className="scold-item__eq" aria-hidden="true">
+                              <i /><i /><i />
+                            </span>
+                          ) : (
+                            <Volume2 size={15} aria-hidden="true" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          className={`scold-item__fav ${favorited ? 'is-active' : ''}`}
+                          onClick={() => handleToggleFavorite(phrase)}
+                          aria-pressed={favorited}
+                          aria-label={favorited ? `取消收藏：${phrase.text}` : `收藏这句${phrase.dialect}方言`}
+                          title={favorited ? '取消收藏' : '收藏到我的下载'}
+                        >
+                          <Heart
+                            size={16}
+                            fill={favorited ? 'currentColor' : 'none'}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+
+                {scoldVisible < scoldBase.length ? (
+                  <div className="scold-more-wrap">
                     <button
                       type="button"
-                      className="dialect-arrow dialect-arrow--next"
-                      onClick={() => stepDialect(1)}
-                      aria-label="下一个方言"
-                      title="下一个方言"
+                      className="scold-more"
+                      onClick={() => setScoldVisible((value) => value + PAGE_SIZE)}
                     >
-                      <ChevronRight size={20} aria-hidden="true" />
+                      加载更多
+                      <span>还有 {scoldBase.length - scoldVisible} 条</span>
+                    </button>
+                  </div>
+                ) : (
+                  <p className="list-end-note">已经到底啦，川渝骂人方言共 {scoldCounts.all} 条不重复</p>
+                )}
+              </>
+            ) : null}
+
+            {panel === 'ai' ? (
+              <>
+                <div className="record-sheet__head">
+                  <div>
+                    {activeAi ? (
+                      <button
+                        type="button"
+                        className="ai-detail__back"
+                        onClick={() => setActiveAiId(null)}
+                      >
+                        <ArrowLeft size={15} aria-hidden="true" /> 返回 AI 列表
+                      </button>
+                    ) : (
+                      <p className="record-sheet__kicker">DEMON · AI LINK</p>
+                    )}
+                    <h2 id="record-sheet-title">{activeAi ? activeAi.name : 'AI 连接'}</h2>
+                    {!activeAi ? (
+                      <p className="scold-summary">
+                        选一个 AI 查看用处、介绍链接与安装配置；点「直接安装」由接入的 AI 自动下载，完成后保存到「我的下载」。
+                      </p>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    className="record-sheet__close"
+                    onClick={closePanel}
+                    aria-label="关闭 AI 连接"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+
+                {activeAi ? (
+                  <div className="ai-detail" data-ai-id={activeAi.id}>
+                    <div className="ai-detail__hero">
+                      <span className="ai-detail__badge">{activeAi.badge}</span>
+                      <p className="ai-detail__tagline">{activeAi.tagline}</p>
+                      <p className="ai-detail__summary">{activeAi.summary}</p>
+                      <div className="ai-detail__links">
+                        <a
+                          className="ai-link"
+                          href={activeAi.link}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <ExternalLink size={14} aria-hidden="true" /> {activeAi.linkLabel}
+                        </a>
+                        <a
+                          className="ai-link ai-link--ghost"
+                          href={activeAi.docsLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          官网 / 文档
+                        </a>
+                      </div>
+                    </div>
+
+                    <section className="ai-block" aria-label="AI 用处">
+                      <h3>它能帮你做什么</h3>
+                      <ul className="ai-uses">
+                        {activeAi.uses.map((use) => (
+                          <li key={use}>
+                            <Check size={13} aria-hidden="true" /> {use}
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+
+                    <section className="ai-block" aria-label="安装配置">
+                      <h3>安装信息与配置</h3>
+                      <dl className="ai-spec">
+                        <div>
+                          <dt>
+                            <FolderOpen size={14} aria-hidden="true" /> 保存位置
+                          </dt>
+                          <dd data-field="save-path">{getAiSavePath(activeAi, platform)}</dd>
+                        </div>
+                        <div>
+                          <dt>
+                            <Cpu size={14} aria-hidden="true" /> 需要内存
+                          </dt>
+                          <dd>
+                            <strong>{activeAi.install.memoryMb} MB</strong>
+                            <span>{activeAi.install.memoryNote}</span>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>
+                            <HardDrive size={14} aria-hidden="true" /> 磁盘占用
+                          </dt>
+                          <dd>
+                            <strong>{activeAi.install.diskMb} MB</strong>
+                            <span>{activeAi.install.version}</span>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>
+                            <Package size={14} aria-hidden="true" /> 安装方式
+                          </dt>
+                          <dd>
+                            <strong>{activeAi.install.method}</strong>
+                            <code>{activeAi.install.command}</code>
+                          </dd>
+                        </div>
+                      </dl>
+                      <ul className="ai-config">
+                        {activeAi.install.config.map((entry) => (
+                          <li key={entry.key}>
+                            <span>{entry.key}</span>
+                            <code>{entry.value}</code>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+
+                    <div className="ai-install-bar">
+                      <button
+                        type="button"
+                        className="ai-install-btn"
+                        onClick={() => startInstall(activeAi)}
+                        disabled={installActive}
+                        aria-label={`直接安装 ${activeAi.name}`}
+                      >
+                        {installActive ? (
+                          <>
+                            <LoaderCircle size={16} className="spin" aria-hidden="true" /> 正在下载安装…
+                          </>
+                        ) : (
+                          <>
+                            <Download size={16} aria-hidden="true" />
+                            {installedIds.has(activeAi.id) ? '重新安装' : '直接安装'}
+                          </>
+                        )}
+                      </button>
+                      {installedIds.has(activeAi.id) ? (
+                        <span className="ai-installed-tag">
+                          <Check size={12} aria-hidden="true" /> 已下载到我的下载
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {install.aiId === activeAi.id && install.status !== 'idle' ? (
+                      <div
+                        className={`ai-install-status ${
+                          installDone ? 'is-done' : installActive ? 'is-installing' : ''
+                        }`}
+                        role="status"
+                        aria-live="polite"
+                        data-status={install.status}
+                      >
+                        {installDone ? (
+                          <>
+                            <h4>
+                              <Check size={16} aria-hidden="true" /> 安装完成，已保存到「我的下载」
+                            </h4>
+                            <p className="ai-result__where">
+                              保存位置：{activeDownload?.savePath || getAiSavePath(activeAi, platform)}
+                            </p>
+                            <p>
+                              占用内存：{activeAi.install.memoryMb} MB（{activeAi.install.memoryNote}）
+                              · 磁盘占用：{activeAi.install.diskMb} MB
+                            </p>
+                            <ul className="ai-result__files">
+                              {(activeDownload?.files || activeAi.install.files).map((file) => (
+                                <li key={file.path}>
+                                  <span>{file.path}</span>
+                                  <em>{file.sizeMb} MB</em>
+                                </li>
+                              ))}
+                            </ul>
+                            <p className="ai-result__note">
+                              已由 OmniRoute 自动完成下载与配置写入，在「我的下载 → 下载的 AI」里可以查看或一键删除。
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <div className="ai-progress">
+                              <span
+                                className="ai-progress__bar"
+                                style={{ width: `${install.progress}%` }}
+                              />
+                            </div>
+                            <p>
+                              {INSTALL_STEPS[stepIndexFor(install.progress)]} · {install.progress}%
+                            </p>
+                            <p className="ai-progress__hint">
+                              正在下载 {activeAi.name} {activeAi.install.version}，
+                              完成后保存在 {getAiSavePath(activeAi, platform)}
+                            </p>
+                          </>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <ul className="ai-list" aria-label="可连接的 AI 列表">
+                    {AI_CATALOG.map((ai) => (
+                      <li key={ai.id}>
+                        <button
+                          type="button"
+                          className="ai-card"
+                          data-ai-id={ai.id}
+                          onClick={() => openAiDetail(ai.id)}
+                        >
+                          <span className="ai-card__icon" aria-hidden="true">
+                            <Sparkles size={20} />
+                          </span>
+                          <span className="ai-card__text">
+                            <span className="ai-card__title">
+                              <strong>{ai.name}</strong>
+                              <em>{ai.badge}</em>
+                              {installedIds.has(ai.id) ? (
+                                <i className="ai-card__done">
+                                  <Check size={11} aria-hidden="true" /> 已下载
+                                </i>
+                              ) : null}
+                            </span>
+                            <span className="ai-card__tagline">
+                              {ai.tagline} · {ai.install.memoryMb} MB 内存 · {ai.install.diskMb} MB 磁盘
+                            </span>
+                            <span className="ai-card__use">{ai.uses[0]}</span>
+                          </span>
+                          <ChevronRight size={18} aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : null}
+
+            {panel === 'downloads' ? (
+              <>
+                <div className="record-sheet__head">
+                  <div>
+                    <p className="record-sheet__kicker">DEMON · MY DOWNLOADS</p>
+                    <h2 id="record-sheet-title">我的下载</h2>
+                    <p className="scold-summary">
+                      收藏的方言 {favorites.length} 条 · 下载的 AI {downloads.length} 个（共 {totalFiles} 个文件）
+                    </p>
+                  </div>
+                  <div className="downloads-head__actions">
+                    <button
+                      type="button"
+                      className="downloads-clear"
+                      onClick={requestDeleteAll}
+                      disabled={!favorites.length && !downloads.length}
+                      aria-label="删除全部下载"
+                    >
+                      <Trash2 size={14} aria-hidden="true" /> 删除
+                    </button>
+                    <button
+                      type="button"
+                      className="record-sheet__close"
+                      onClick={closePanel}
+                      aria-label="关闭我的下载"
+                    >
+                      <X size={18} />
                     </button>
                   </div>
                 </div>
 
-                <div className="record-form__meta">
-                  <span>
-                    {activeDialect.name} · {activeDialect.hint}
-                  </span>
-                  <span>{draft.trim().length} / 600</span>
-                </div>
-                <label className="sr-only" htmlFor="record-input">
-                  写下想骂的方言
-                </label>
-                <textarea
-                  id="record-input"
-                  className="record-textarea"
-                  value={draft}
-                  onChange={(event) => setDraft(event.target.value)}
-                  placeholder={activeMeta.placeholder}
-                  maxLength={600}
-                  rows={4}
-                  disabled={saving}
-                  autoFocus
-                />
-                <div className="record-form__pills">
-                  <span
-                    className="record-dialect-pill"
-                    style={{ '--dialect-color': activeDialect.color }}
-                  >
-                    <MessagesSquare size={12} aria-hidden="true" /> {activeDialect.name} ·{' '}
-                    {activeMeta.tone}
-                  </span>
-                  <button
-                    type="button"
-                    className="record-refresh"
-                    onClick={refreshLine}
-                    disabled={saving}
-                  >
-                    <RefreshCw size={12} aria-hidden="true" /> 换一句
-                  </button>
-                  <button
-                    type="button"
-                    className={`record-speak ${speakingId === 'draft' ? 'is-speaking' : ''}`}
-                    onClick={() => handleSpeak(draft, dialectId, 'draft')}
-                    disabled={saving || !draft.trim()}
-                    aria-label="朗读这句方言"
-                    title="朗读这句方言"
-                  >
-                    <Volume2 size={12} aria-hidden="true" />{' '}
-                    {speakingId === 'draft' ? '停止朗读' : '朗读'}
-                  </button>
-                </div>
+                <section className="downloads-section" data-section="favorites" aria-label="收藏的方言">
+                  <h3>
+                    <Heart size={15} aria-hidden="true" /> 收藏的方言
+                    <span>{favorites.length}</span>
+                  </h3>
+                  {favorites.length ? (
+                    <ul className="dl-fav-list">
+                      {favorites.map((item) => (
+                        <li key={item.id} className="dl-fav" data-fav-id={item.id}>
+                          <span className="dl-fav__dialect">{item.dialect}</span>
+                          <button
+                            type="button"
+                            className="dl-fav__speak"
+                            onClick={() => handlePhraseClick(item)}
+                            aria-label={`朗读收藏的${item.dialect}方言：${item.text}`}
+                          >
+                            {item.text}
+                          </button>
+                          <button
+                            type="button"
+                            className="dl-fav__remove"
+                            onClick={() => handleRemoveFavorite(item.id)}
+                            aria-label={`删除收藏的方言：${item.text}`}
+                          >
+                            <X size={14} aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="downloads-empty">
+                      还没有收藏的方言，去「川渝骂人方言」里点小爱心收藏吧～
+                    </p>
+                  )}
+                </section>
 
-                {error ? (
-                  <p className="record-error" role="alert">
-                    <AlertCircle size={15} aria-hidden="true" />
-                    {error}
-                  </p>
-                ) : null}
+                <section className="downloads-section" data-section="ai" aria-label="下载的 AI">
+                  <h3>
+                    <Sparkles size={15} aria-hidden="true" /> 下载的 AI
+                    <span>{downloads.length}</span>
+                  </h3>
+                  {downloads.length ? (
+                    <ul className="dl-ai-list">
+                      {downloads.map((item) => (
+                        <li key={item.id} className="dl-ai" data-ai-id={item.id}>
+                          <div className="dl-ai__head">
+                            <span className="dl-ai__name">
+                              <strong>{item.name}</strong>
+                              <em>{item.version || '已安装'}</em>
+                              <i>{item.time || formatInstallTime(item.installedAt)}</i>
+                            </span>
+                            <button
+                              type="button"
+                              className="dl-ai__remove"
+                              onClick={() => handleRemoveAi(item.id)}
+                              aria-label={`删除下载的 ${item.name} 及其文件`}
+                            >
+                              <Trash2 size={13} aria-hidden="true" /> 删除
+                            </button>
+                          </div>
+                          <dl className="dl-ai__meta">
+                            <div>
+                              <dt>保存位置</dt>
+                              <dd>{item.savePath}</dd>
+                            </div>
+                            <div>
+                              <dt>需要内存</dt>
+                              <dd>
+                                {item.memoryMb} MB{item.memoryNote ? ` · ${item.memoryNote}` : ''}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt>配置</dt>
+                              <dd>
+                                {(item.config || [])
+                                  .slice(0, 3)
+                                  .map((entry) => `${entry.key}：${entry.value}`)
+                                  .join('；') || '默认配置'}
+                              </dd>
+                            </div>
+                          </dl>
+                          <ul className="dl-ai__files" aria-label={`${item.name} 的下载文件`}>
+                            {(item.files || []).map((file) => (
+                              <li key={file.path}>
+                                <span>{file.path}</span>
+                                <em>{file.sizeMb} MB</em>
+                              </li>
+                            ))}
+                          </ul>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="downloads-empty">
+                      还没有下载的 AI，去「AI 连接」点「直接安装」试试吧～
+                    </p>
+                  )}
+                </section>
 
-                <div className="record-form__actions">
-                  <button type="button" className="record-ghost" onClick={closeSheet} disabled={saving}>
-                    取消
-                  </button>
-                  <button type="submit" className="record-primary" disabled={saving || !draft.trim()}>
-                    {saving ? (
-                      <>
-                        <LoaderCircle size={16} className="spin" aria-hidden="true" /> 保存中…
-                      </>
-                    ) : (
-                      <>
-                        <Check size={16} aria-hidden="true" /> 保存
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
-            )}
+                <p className="downloads-note">
+                  <Download size={13} aria-hidden="true" />
+                  点右上角「删除」会弹出确认框，确认后一次性清空全部收藏的方言和已下载的 AI 文件。
+                </p>
+              </>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {confirmOpen ? (
+        <div
+          className="confirm-overlay"
+          role="presentation"
+          onClick={() => setConfirmOpen(false)}
+        >
+          <div
+            className="confirm-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="confirm-dialog-title"
+            aria-describedby="confirm-dialog-desc"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <span className="confirm-dialog__icon" aria-hidden="true">
+              <Trash2 size={22} />
+            </span>
+            <h3 id="confirm-dialog-title">确认删除全部下载？</h3>
+            <p id="confirm-dialog-desc">
+              将删除 {favorites.length} 条收藏的方言与 {downloads.length} 个已下载 AI 的全部文件（共{' '}
+              {totalFiles} 个文件），删除后无法恢复。
+            </p>
+            <div className="confirm-dialog__actions">
+              <button
+                type="button"
+                className="record-ghost confirm-dialog__cancel"
+                onClick={() => setConfirmOpen(false)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="record-primary confirm-dialog__confirm"
+                onClick={confirmDeleteAll}
+              >
+                <Trash2 size={15} aria-hidden="true" /> 确认删除
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

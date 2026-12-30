@@ -57,16 +57,17 @@ async function main() {
 
   // 1. 热歌榜：并行请求酷狗与 Tidal 的「热歌榜」并交错合并
   let hotChart = [];
-  let hotChartSources = { kg: false, tidal: false };
+  let hotChartSources = { kg: false, tidal: false, wy: false };
   try {
     const result = await fetchHotChart(options);
     hotChart = dedupeTracks(result.tracks || [], 24);
     hotChartSources = {
       kg: Boolean(result.sources?.kg),
       tidal: Boolean(result.sources?.tidal),
+      wy: Boolean(result.sources?.wy),
     };
     console.log(
-      `[fetch-music] 热歌榜已刷新 ${hotChart.length} 首（酷狗 ${hotChartSources.kg ? '可用' : '不可用'} / Tidal ${hotChartSources.tidal ? '可用' : '不可用'}）`,
+      `[fetch-music] 热歌榜已刷新 ${hotChart.length} 首（酷狗 ${hotChartSources.kg ? '可用' : '不可用'} / Tidal ${hotChartSources.tidal ? '可用' : '不可用'} / 网易云 ${hotChartSources.wy ? '可用' : '不可用'}）`,
     );
   } catch (error) {
     console.warn(`[fetch-music] 热歌榜刷新失败：${error?.message || error}`);

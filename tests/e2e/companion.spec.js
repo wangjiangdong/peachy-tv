@@ -223,7 +223,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     await expect(page.locator('.entry-choice')).toHaveCount(3);
     await expect(page.locator('.entry-choice__label')).toHaveText(['视频', '游戏', '记录']);
     await expect(page.locator('.entry-choice--game .entry-choice__desc')).toContainText('音乐播放器');
-    await expect(page.locator('.entry-choice--record .entry-choice__desc')).toContainText('方言安慰');
+    await expect(page.locator('.entry-choice--record .entry-choice__desc')).toContainText('恶魔娘');
 
     const logo = page.locator('.entry-brand__logo');
     await expect(logo).toBeVisible();
@@ -515,260 +515,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     expect(cached).toBeNull();
   });
 
-  test('记录页：天使娘安慰、恶魔娘骂人、左右箭头按顺序切换方言、换一句、保存记录且不再有邮件功能', async ({ page }) => {
-    await page.goto('/');
-    await page.locator('.entry-choice--record').click();
-
-    await expect(page.locator('.record-card')).toHaveCount(2);
-    await expect(page.locator('.record-card--angel')).toContainText('天使娘');
-    await expect(page.locator('.record-card--angel')).toContainText('暖心安慰');
-    await expect(page.locator('.record-card--angel .record-write-btn')).toContainText('让天使娘安慰我');
-    await expect(page.locator('.record-card--demon')).toContainText('恶魔娘');
-    await expect(page.locator('.record-card--demon')).toContainText('火力全开');
-    await expect(page.locator('.record-card--demon .record-write-btn')).toContainText('让恶魔娘开骂');
-    await expect(page.locator('.record-card .pet')).toHaveCount(2);
-    await expect(page.locator('.record-disclaimer')).toContainText('纯属搞笑吐槽');
-    await expect(page.locator('.record-disclaimer')).toContainText('暖心安慰');
-    await expect(page.locator('.record-chip')).toContainText('方言 11 种');
-    await expect(page.locator('.game-brand__logo')).toBeVisible();
-    await expect(page.locator('.record-mail-chip')).toHaveCount(0);
-    await expectNoMailUi(page);
-    await expectNoDbUi(page);
-
-    const history = page.locator('[data-testid="record-db"]');
-    await expect(history).toHaveAttribute('data-db-state', 'ready');
-    await expect(page.locator('.record-history__empty')).toContainText('还没有方言记录');
-    await expect(page.locator('.record-db-bar__name')).toContainText('保存在当前设备');
-    await expect(page.locator('[aria-label="导出记录文件"]')).toBeDisabled();
-    await expect(page.locator('[aria-label="清空方言记录"]')).toBeDisabled();
-
-    // 天使娘：暖心安慰
-    await page.locator('.record-card--angel .record-write-btn').click();
-    let sheet = page.locator('.record-sheet');
-    await expect(sheet).toBeVisible();
-    await expect(sheet.locator('h2')).toContainText('找天使娘方言安慰');
-    await expect(sheet.locator('.dialect-chip')).toHaveCount(0);
-    const prevBtn = sheet.locator('.dialect-arrow--prev');
-    const nextBtn = sheet.locator('.dialect-arrow--next');
-    await expect(prevBtn).toHaveAttribute('aria-label', '上一个方言');
-    await expect(nextBtn).toHaveAttribute('aria-label', '下一个方言');
-    await expect(sheet.locator('.dialect-current')).toContainText('四川话');
-    await expect(sheet.locator('.dialect-current')).toHaveAttribute('data-dialect-id', 'sichuan');
-    const angelLine = await sheet.locator('#record-input').inputValue();
-    expect(angelLine.length).toBeGreaterThan(4);
-
-    // 左箭头上一个（循环到最后一个），右箭头下一个（按固定顺序）
-    await prevBtn.click();
-    await expect(sheet.locator('.dialect-current')).toContainText('山东话');
-    await expect(sheet.locator('.dialect-current')).toHaveAttribute('data-dialect-id', 'shandong');
-    await nextBtn.click();
-    await expect(sheet.locator('.dialect-current')).toContainText('四川话');
-    await nextBtn.click();
-    await expect(sheet.locator('.dialect-current')).toContainText('重庆话');
-    await expect(sheet.locator('.dialect-current')).toHaveAttribute('data-dialect-id', 'chongqing');
-    await nextBtn.click();
-    await expect(sheet.locator('.dialect-current')).toContainText('东北话');
-    await expect(sheet.locator('.dialect-current')).toHaveAttribute('data-dialect-id', 'dongbei');
-    await expect(sheet.locator('#record-input')).not.toHaveValue(angelLine);
-    await expect(sheet.locator('.record-dialect-pill')).toContainText('东北话');
-    await expect(sheet.locator('.record-dialect-pill')).toContainText('温柔安慰');
-    await expectNoDbUi(page);
-
-    const beforeRefresh = await sheet.locator('#record-input').inputValue();
-    await sheet.locator('.record-refresh').click();
-    await expect(sheet.locator('#record-input')).not.toHaveValue(beforeRefresh);
-    await sheet.locator('#record-input').fill('测试用东北话来一句方言吐槽');
-    await sheet.locator('.record-form .record-primary').click();
-
-    await expect(sheet.locator('.record-saved')).toContainText('已经保存好啦');
-    await expect(sheet.locator('.record-saved__quote')).toContainText('测试用东北话来一句方言吐槽');
-    await expect(sheet.locator('.record-sent__db')).toHaveCount(0);
-    await expectNoDbUi(page);
-    await expectNoMailUi(page);
-
-    await expect.poll(async () => (await readDbRecords(page)).length).toBe(1);
-    const firstRows = await readDbRecords(page);
-    expect(firstRows[0]).toMatchObject({
-      target: 'angel',
-      role: '天使娘',
-      style: '暖心安慰',
-      dialectId: 'dongbei',
-      dialect: '东北话',
-      content: '测试用东北话来一句方言吐槽',
-    });
-    expect(firstRows[0].words).toBe('测试用东北话来一句方言吐槽'.length);
-    expect(firstRows[0]).not.toHaveProperty('emailTo');
-    expect(firstRows[0]).not.toHaveProperty('emailStatus');
-    expect(firstRows[0]).not.toHaveProperty('channel');
-    expect(firstRows[0]).not.toHaveProperty('mood');
-
-    const info = await readDbInfo(page);
-    expect(info.version).toBe(2);
-    expect(info.stores).toContain('records');
-    expect(info.indexes).toEqual(
-      expect.arrayContaining(['byCreatedAt', 'byTarget', 'byDialect']),
-    );
-    expect(info.indexes).not.toContain('byEmailStatus');
-
-    await sheet.locator('.record-sent__actions .record-primary').click();
-    await expect(page.locator('.record-sheet')).toHaveCount(0);
-    const angelItem = page.locator('.record-history__item--angel');
-    await expect(angelItem).toHaveCount(1);
-    await expect(angelItem).toContainText('测试用东北话来一句方言吐槽');
-    await expect(angelItem).toHaveAttribute('data-dialect', 'dongbei');
-    await expect(angelItem.locator('.record-history__who')).toContainText('天使娘');
-    await expect(angelItem.locator('.record-history__who')).toContainText('东北话');
-    await expect(angelItem.locator('.record-history__tag')).toContainText('已保存 · 暖心安慰');
-    await expect(page.locator('[aria-label="导出记录文件"]')).toBeEnabled();
-    await expect(page.locator('[aria-label="清空方言记录"]')).toBeEnabled();
-    await expectNoDbUi(page);
-    await expectNoMailUi(page);
-
-    // 恶魔娘：火力全开；方言停留在上一次切到的东北话，右箭头下一个是广东话
-    await page.locator('.record-card--demon .record-write-btn').click();
-    sheet = page.locator('.record-sheet');
-    await expect(sheet.locator('h2')).toContainText('找恶魔娘方言骂人');
-    await expect(sheet.locator('.dialect-current')).toHaveAttribute('data-dialect-id', 'dongbei');
-    await sheet.locator('.dialect-arrow--next').click();
-    await expect(sheet.locator('.dialect-current')).toContainText('广东话');
-    await expect(sheet.locator('.dialect-current')).toHaveAttribute('data-dialect-id', 'guangdong');
-    await expect(sheet.locator('.record-dialect-pill')).toContainText('广东话');
-    await expect(sheet.locator('.record-dialect-pill')).toContainText('毒舌开骂');
-    await sheet.locator('#record-input').fill('恶魔娘广东话开骂测试');
-    await sheet.locator('.record-form .record-primary').click();
-    await expect(sheet.locator('.record-saved')).toContainText('已经保存好啦');
-    await expectNoDbUi(page);
-    await expectNoMailUi(page);
-    await sheet.locator('.record-sent__actions .record-primary').click();
-
-    const demonItem = page.locator('.record-history__item--demon');
-    await expect(demonItem).toHaveCount(1);
-    await expect(demonItem).toContainText('恶魔娘广东话开骂测试');
-    await expect(demonItem).toHaveAttribute('data-dialect', 'guangdong');
-    await expect(demonItem.locator('.record-history__who')).toContainText('恶魔娘');
-    await expect(demonItem.locator('.record-history__who')).toContainText('广东话');
-    await expect(demonItem.locator('.record-history__tag')).toContainText('已保存 · 火力全开');
-    await expect(page.locator('.record-history__item')).toHaveCount(2);
-    await expectNoDbUi(page);
-
-    const rows = await readDbRecords(page);
-    expect(rows).toHaveLength(2);
-    expect(rows.find((item) => item.target === 'demon')).toMatchObject({
-      role: '恶魔娘',
-      style: '火力全开',
-      dialectId: 'guangdong',
-      dialect: '广东话',
-      content: '恶魔娘广东话开骂测试',
-    });
-    await expectNoMailUi(page);
-  });
-
-  test('记录页：记录刷新后仍保留，并可导出文件、删除与清空', async ({ page }) => {
-    await page.goto('/');
-    await page.locator('.entry-choice--record').click();
-    const history = page.locator('.record-history');
-    await expect(history).toHaveAttribute('data-db-state', 'ready');
-    await expect(page.locator('.record-history__empty')).toContainText('还没有方言记录');
-
-    await page.locator('.record-card--angel .record-write-btn').click();
-    let sheet = page.locator('.record-sheet');
-    await expect(sheet.locator('.record-db-pill')).toHaveCount(0);
-    await expectNoDbUi(page);
-    await sheet.locator('#record-input').fill('写进本机的方言记录');
-    await sheet.locator('.record-form .record-primary').click();
-    await expect(sheet.locator('.record-saved')).toBeVisible();
-    await sheet.locator('.record-sent__actions .record-primary').click();
-    await expect(page.locator('.record-history__item')).toContainText('写进本机的方言记录');
-
-    // 刷新页面后重新读取，记录仍然存在
-    await page.reload();
-    await page.locator('.entry-choice--record').click();
-    await expect(history).toHaveAttribute('data-db-state', 'ready');
-    await expect(page.locator('.record-history__item')).toContainText('写进本机的方言记录');
-    const rows = await readDbRecords(page);
-    expect(rows).toHaveLength(1);
-    expect(rows[0].content).toBe('写进本机的方言记录');
-
-    // 导出文件
-    const [download] = await Promise.all([
-      page.waitForEvent('download'),
-      page.locator('[aria-label="导出记录文件"]').click(),
-    ]);
-    expect(download.suggestedFilename()).toMatch(/^zwl-dialect-\d{8}-\d{4}\.json$/);
-    const exported = JSON.parse(readFileSync(await download.path(), 'utf8'));
-    expect(exported.app).toBe('ZWL · 方言记录');
-    expect(exported.database).toBe('peachy-tv-db');
-    expect(exported.table).toBe('records');
-    expect(exported.total).toBe(1);
-    expect(exported.records[0].content).toBe('写进本机的方言记录');
-    expect(exported.records[0]).not.toHaveProperty('emailTo');
-    expect(exported.records[0]).not.toHaveProperty('emailStatus');
-
-    // 删除单条记录
-    await page.locator('.record-history__delete').click();
-    await expect(page.locator('.record-history__item')).toHaveCount(0);
-    await expect(page.locator('.record-history__empty')).toBeVisible();
-    expect(await readDbRecords(page)).toHaveLength(0);
-    await expect(page.locator('[aria-label="导出记录文件"]')).toBeDisabled();
-
-    // 再写一条并清空数据库
-    await page.locator('.record-card--demon .record-write-btn').click();
-    sheet = page.locator('.record-sheet');
-    await sheet.locator('#record-input').fill('准备被清空的方言记录');
-    await sheet.locator('.record-form .record-primary').click();
-    await expect(sheet.locator('.record-saved')).toBeVisible();
-    await sheet.locator('.record-sent__actions .record-primary').click();
-    await expect(page.locator('.record-history__item')).toHaveCount(1);
-    await expect.poll(async () => (await readDbRecords(page)).length).toBe(1);
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.locator('[aria-label="清空方言记录"]').click();
-    await expect(page.locator('.record-history__item')).toHaveCount(0);
-    await expect(page.locator('.record-history__empty')).toBeVisible();
-    expect(await readDbRecords(page)).toHaveLength(0);
-  });
-
-  test('记录页：旧版 localStorage 记录自动迁移进数据库并补全方言', async ({ page }) => {
-    await page.goto('/');
-    await page.evaluate(() => {
-      localStorage.setItem(
-        'peachy.v1.records',
-        JSON.stringify([
-          {
-            id: 'legacy-1',
-            target: 'demon',
-            content: '旧版本留下的方言吐槽',
-            time: '2026/12/27 08:00:00',
-          },
-        ]),
-      );
-    });
-    await page.reload();
-    await page.locator('.entry-choice--record').click();
-    const history = page.locator('.record-history');
-    await expect(history).toHaveAttribute('data-db-state', 'ready');
-    const item = page.locator('.record-history__item');
-    await expect(item).toHaveCount(1);
-    await expect(item).toContainText('旧版本留下的方言吐槽');
-    await expect(item).toHaveAttribute('data-dialect', 'sichuan');
-    await expect(item.locator('.record-history__who')).toContainText('恶魔娘');
-    await expect(item.locator('.record-history__who')).toContainText('四川话');
-
-    await expect.poll(async () => (await readDbRecords(page)).length).toBe(1);
-    const rows = await readDbRecords(page);
-    expect(rows[0]).toMatchObject({
-      id: 'legacy-1',
-      target: 'demon',
-      role: '恶魔娘',
-      style: '火力全开',
-      dialectId: 'sichuan',
-      dialect: '四川话',
-      content: '旧版本留下的方言吐槽',
-    });
-    const legacy = await page.evaluate(() => localStorage.getItem('peachy.v1.records'));
-    expect(legacy).toBeNull();
-  });
-
-  test('记录页：四川话 / 重庆话语料充足，点击句子或按钮可以朗读', async ({ page }) => {
+  test('记录页：只有恶魔娘 3D 形象与三个按键，川渝方言点读、收藏与 OmniRoute 对话', async ({ page }) => {
     await page.addInitScript(() => {
       const state = { spoken: [], cancelled: 0 };
       window.__speechState = state;
@@ -815,46 +562,344 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
         };
       }
     });
+    await mockAcgImage(page);
+    const aiCalls = [];
+    await page.route('**/v1/chat/completions', async (route) => {
+      const body = JSON.parse(route.request().postData() || '{}');
+      aiCalls.push({ url: route.request().url(), body });
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          choices: [{ message: { content: '哼，莫怄气，本恶魔替你骂回去！' } }],
+        }),
+      });
+    });
     await page.goto('/');
     await page.locator('.entry-choice--record').click();
-    await page.locator('.record-card--angel .record-write-btn').click();
-    const sheet = page.locator('.record-sheet');
-    await expect(sheet.locator('.dialect-current')).toContainText('四川话');
 
-    // 四川话 / 重庆话语料阅读：右箭头切到重庆话后句子不同，且可以点「朗读」
-    await sheet.locator('.dialect-arrow--next').click();
-    await expect(sheet.locator('.dialect-current')).toContainText('重庆话');
-    await expect(sheet.locator('.dialect-current')).toHaveAttribute('data-dialect-id', 'chongqing');
-    const chongqingLine = await sheet.locator('#record-input').inputValue();
-    expect(chongqingLine.length).toBeGreaterThan(4);
-    await sheet.locator('.record-speak').click();
+    // 只有恶魔娘，不再有天使娘与旧版记录输入 / 邮件 / 数据库界面
+    await expect(page.locator('.record-card')).toHaveCount(0);
+    await expect(page.locator('.record-card--angel')).toHaveCount(0);
+    await expect(page.locator('.record-card--demon')).toHaveCount(0);
+    await expectNoMailUi(page);
+    await expectNoDbUi(page);
+    await expect(page.locator('.record-mail-chip')).toHaveCount(0);
+
+    const stage = page.locator('[data-testid="demon-stage"]');
+    await expect(stage).toBeVisible();
+    await expect(stage).toHaveAttribute('data-visual', 'acg');
+    const photo = page.locator('img.demon-photo');
+    await expect(photo).toBeVisible();
+    await expect(photo).toHaveAttribute('src', 'https://img.test/acg-figure.png');
+    await expect(stage.locator('.demon-ai-chip')).toContainText('OmniRoute AI');
+    await expect(stage.locator('.demon-name')).toContainText('恶魔娘');
+    await expect(stage.locator('.demon-name')).toContainText('3D 立体形象');
+
+    const actions = page.locator('.record-actions .record-action');
+    await expect(actions).toHaveCount(3);
+    await expect(actions.nth(0)).toContainText('川渝骂人方言');
+    await expect(actions.nth(1)).toContainText('AI 连接');
+    await expect(actions.nth(2)).toContainText('我的下载');
+    await expect(actions.nth(0)).toContainText('600 条不重复');
+
+    // 川渝方言：600 条不重复，点击词条让恶魔娘读出来，并可收藏
+    await actions.nth(0).click();
+    let sheet = page.locator('.record-sheet--scold');
+    await expect(sheet).toBeVisible();
+    await expect(sheet.locator('.scold-summary')).toContainText('600');
+    await expect(sheet.locator('.scold-summary')).toContainText('已全部去重');
+    await expect(sheet.locator('.scold-item')).toHaveCount(40);
+    await expect(sheet.locator('.scold-more')).toContainText('还有 560 条');
+    const firstPhrase = sheet.locator('.scold-item').first();
+    const firstText = (await firstPhrase.locator('.scold-item__text').innerText()).trim();
+    await firstPhrase.locator('.scold-item__speak').click();
     await expect
       .poll(() => page.evaluate(() => window.__speechState.spoken.at(-1)?.text))
-      .toBe(chongqingLine);
-    const firstSpeech = await page.evaluate(() => window.__speechState.spoken.at(-1));
-    expect(firstSpeech.lang).toBe('zh-CN');
+      .toBe(firstText);
+    expect((await page.evaluate(() => window.__speechState.spoken.at(-1))).lang).toBe('zh-CN');
+    await expect(sheet.locator('.scold-now')).toContainText('恶魔娘正在读');
+    await expect(sheet.locator('.scold-now')).toContainText(firstText);
 
-    const customLine = '重庆崽儿说话就是巴适，莫在这儿跟我两个装神';
-    await sheet.locator('#record-input').fill(customLine);
-    await sheet.locator('.record-form .record-primary').click();
-    await expect(sheet.locator('.record-saved')).toBeVisible();
-    await sheet.locator('.record-saved__speak').click();
-    await expect
-      .poll(() => page.evaluate(() => window.__speechState.spoken.at(-1)?.text))
-      .toBe(customLine);
-    await sheet.locator('.record-sent__actions .record-primary').click();
+    await firstPhrase.locator('.scold-item__fav').click();
+    await expect(firstPhrase.locator('.scold-item__fav')).toHaveAttribute('aria-pressed', 'true');
+    await sheet.locator('.scold-more').click();
+    await expect(sheet.locator('.scold-item')).toHaveCount(80);
+    await sheet.locator('.scold-filters .chip', { hasText: '重庆话' }).click();
+    await expect(sheet.locator('.scold-item').first()).toHaveAttribute('data-dialect', 'chongqing');
+    await expect(sheet.locator('.scold-item').first().locator('.scold-item__dialect')).toHaveText('重庆话');
+    await sheet.locator('.record-sheet__close').click();
+    await expect(page.locator('.record-sheet')).toHaveCount(0);
+    await expect(page.locator('.record-action[data-action="downloads"]')).toContainText('收藏的方言 1 条');
 
-    // 数据库列表里点击句子也能朗读
-    const item = page.locator('.record-history__item');
-    await expect(item).toContainText(customLine);
-    await expect(item).toHaveAttribute('data-dialect', 'chongqing');
-    const beforeCount = await page.evaluate(() => window.__speechState.spoken.length);
-    await item.locator('.record-history__speak').click();
+    // 点恶魔娘随机骂一句并朗读
+    const beforeRandom = await page.evaluate(() => window.__speechState.spoken.length);
+    await page.locator('.demon-figure').click();
     await expect
       .poll(() => page.evaluate(() => window.__speechState.spoken.length))
-      .toBe(beforeCount + 1);
-    const lastSpeech = await page.evaluate(() => window.__speechState.spoken.at(-1));
-    expect(lastSpeech.text).toBe(customLine);
-    expect(lastSpeech.lang).toBe('zh-CN');
+      .toBe(beforeRandom + 1);
+    const randomSpeech = await page.evaluate(() => window.__speechState.spoken.at(-1));
+    expect(randomSpeech.text.length).toBeGreaterThan(4);
+    await expect(page.locator('.demon-bubble')).toContainText(randomSpeech.text);
+
+    // 与接入 OmniRoute 的恶魔娘对话
+    await page.locator('#demon-chat-input').fill('今天好累');
+    await page.locator('.demon-chat__send').click();
+    await expect(page.locator('.demon-bubble')).toContainText('本恶魔替你骂回去');
+    await expect(page.locator('.demon-ai-chip')).toContainText('OmniRoute 已响应');
+    expect(aiCalls.length).toBeGreaterThan(0);
+    expect(aiCalls[aiCalls.length - 1].url).toContain('/v1/chat/completions');
+    expect(aiCalls[aiCalls.length - 1].body.model).toBe('auto');
+    expect(
+      aiCalls[aiCalls.length - 1].body.messages.some(
+        (message) => message.role === 'user' && message.content === '今天好累',
+      ),
+    ).toBe(true);
+  });
+
+  test('记录页：AI 连接介绍页、直接安装与安装信息，我的下载删除确认', async ({ page }) => {
+    await page.route('**/api.yaohud.cn/api/acg/**', (route) => route.abort());
+    await page.goto('/');
+    await page.locator('.entry-choice--record').click();
+
+    // 接口不可用时展示本地 3D 立体恶魔娘
+    const stage = page.locator('[data-testid="demon-stage"]');
+    await expect(stage).toHaveAttribute('data-visual', 'mascot');
+    await expect(page.locator('svg.demon-mascot')).toBeVisible();
+    await expect(page.locator('img.demon-photo')).toHaveCount(0);
+
+    // 先收藏一条川渝方言，后面与已下载 AI 一起出现在我的下载
+    await page.locator('.record-action[data-action="scold"]').click();
+    let sheet = page.locator('.record-sheet--scold');
+    const phraseText = (await sheet.locator('.scold-item__text').first().innerText()).trim();
+    await sheet.locator('.scold-item__fav').first().click();
+    await sheet.locator('.record-sheet__close').click();
+
+    // AI 连接：单独列出每个 AI 的用处
+    await page.locator('.record-action[data-action="ai"]').click();
+    sheet = page.locator('.record-sheet--ai');
+    await expect(sheet).toBeVisible();
+    const cards = sheet.locator('.ai-card');
+    await expect(cards).toHaveCount(4);
+    await expect(cards.nth(0)).toContainText('OmniRoute');
+    await expect(cards.nth(0)).toContainText('280 MB 内存');
+    await expect(cards.nth(1)).toContainText('Ollama');
+    for (let index = 0; index < 4; index += 1) {
+      const text = (await cards.nth(index).innerText()).trim();
+      expect(text.length).toBeGreaterThan(12);
+    }
+
+    // 点击 OmniRoute 进入介绍页：用处、链接、保存位置、内存、配置
+    await cards.nth(0).click();
+    const detail = sheet.locator('.ai-detail');
+    await expect(detail).toBeVisible();
+    await expect(sheet.locator('#record-sheet-title')).toContainText('OmniRoute');
+    await expect(detail.locator('.ai-uses')).toContainText('恶魔娘');
+    await expect(detail.locator('.ai-uses li').first()).toBeVisible();
+    const link = detail.locator('.ai-link').first();
+    await expect(link).toHaveAttribute('href', 'https://github.com/cheaper-inference/OmniRoute');
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(detail.locator('.ai-spec')).toContainText('保存位置');
+    await expect(detail.locator('.ai-spec')).toContainText('需要内存');
+    await expect(detail.locator('.ai-spec')).toContainText('280 MB');
+    await expect(detail.locator('.ai-spec')).toContainText('120 MB');
+    await expect(detail.locator('.ai-config')).toContainText('http://localhost:20128/v1');
+    await expect(detail.locator('.ai-install-btn')).toContainText('直接安装');
+
+    // 直接安装：自动下载进度 → 完成后给出保存位置 / 内存 / 配置 / 文件
+    await detail.locator('.ai-install-btn').click();
+    await expect(detail.locator('.ai-install-status')).toHaveAttribute('data-status', 'installing');
+    await expect(detail.locator('.ai-install-status')).toContainText('%');
+    await expect(detail.locator('.ai-install-status.is-done')).toBeVisible({ timeout: 8000 });
+    await expect(detail.locator('.ai-install-status')).toContainText('安装完成');
+    await expect(detail.locator('.ai-install-status')).toContainText('保存位置');
+    await expect(detail.locator('.ai-install-status')).toContainText('占用内存：280 MB');
+    await expect(detail.locator('.ai-result__files li')).toHaveCount(5);
+    await expect(detail.locator('.ai-installed-tag')).toContainText('已下载到我的下载');
+
+    await sheet.locator('.ai-detail__back').click();
+    await expect(sheet.locator('.ai-card').first().locator('.ai-card__done')).toContainText('已下载');
+    await sheet.locator('.record-sheet__close').click();
+
+    // 我的下载：收藏的方言 + 下载的 AI 两部分
+    await page.locator('.record-action[data-action="downloads"]').click();
+    sheet = page.locator('.record-sheet--downloads');
+    const favSection = sheet.locator('.downloads-section[data-section="favorites"]');
+    const aiSection = sheet.locator('.downloads-section[data-section="ai"]');
+    await expect(favSection.locator('.dl-fav')).toHaveCount(1);
+    await expect(favSection).toContainText(phraseText);
+    await expect(aiSection.locator('.dl-ai')).toHaveCount(1);
+    await expect(aiSection.locator('.dl-ai')).toContainText('OmniRoute');
+    await expect(aiSection.locator('.dl-ai')).toContainText('保存位置');
+    await expect(aiSection.locator('.dl-ai')).toContainText('需要内存');
+    await expect(aiSection.locator('.dl-ai')).toContainText('配置');
+    await expect(aiSection.locator('.dl-ai__files li')).toHaveCount(5);
+
+    // 刷新页面后收藏与下载仍然保留
+    await page.reload();
+    await page.locator('.entry-choice--record').click();
+    await expect(page.locator('.record-action[data-action="downloads"]')).toContainText('收藏的方言 1 条');
+    await expect(page.locator('.record-action[data-action="downloads"]')).toContainText('下载的 AI 1 个');
+    await page.locator('.record-action[data-action="downloads"]').click();
+    sheet = page.locator('.record-sheet--downloads');
+    await expect(sheet.locator('.dl-fav')).toHaveCount(1);
+    await expect(sheet.locator('.dl-ai')).toHaveCount(1);
+
+    // 删除：先弹确认框，取消不删除，确认后把所有下载清空
+    await sheet.locator('.downloads-clear').click();
+    const dialog = page.locator('.confirm-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('确认删除全部下载');
+    await expect(dialog).toContainText('1 条收藏的方言');
+    await expect(dialog).toContainText('1 个已下载 AI');
+    await dialog.locator('.confirm-dialog__cancel').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(sheet.locator('.dl-fav')).toHaveCount(1);
+    await expect(sheet.locator('.dl-ai')).toHaveCount(1);
+
+    await sheet.locator('.downloads-clear').click();
+    await page.locator('.confirm-dialog__confirm').click();
+    await expect(page.locator('.confirm-dialog')).toHaveCount(0);
+    await expect(sheet.locator('.dl-fav')).toHaveCount(0);
+    await expect(sheet.locator('.dl-ai')).toHaveCount(0);
+    await expect(sheet.locator('.downloads-empty')).toHaveCount(2);
+    const stored = await page.evaluate(() => ({
+      favorites: localStorage.getItem('peachy.v1.record.favorites'),
+      downloads: localStorage.getItem('peachy.v1.record.downloads'),
+    }));
+    expect(stored.favorites).toBeNull();
+    expect(stored.downloads).toBeNull();
+    await sheet.locator('.record-sheet__close').click();
+    await expect(page.locator('.record-action[data-action="downloads"]')).toContainText('下载的 AI 0 个');
+  });
+
+  test('音乐：网易云接口搜索播放与 OmniRoute AI 点歌', async ({ page }) => {
+    const wav = makeWav(10);
+    const calls = [];
+    const kgCatalog = {
+      '二次元': [{ n: 1, name: '二次元心动', singer: '初音未来', album: '次元恋歌' }],
+      '可爱': [{ n: 1, name: '草莓棉花糖', singer: '甜心少女', album: '糖果屋' }],
+      '热歌榜': [{ n: 1, name: '偏爱', singer: '张芸京', album: '破天荒' }],
+    };
+    const tidalCatalog = {
+      '热歌榜': [{ n: 1, name: '热爱105°C的你', singer: '阿肆', album: '热爱105°C的你' }],
+    };
+    await page.route('**/api.yaohud.cn/api/acg/**', (route) => route.abort());
+    await page.route('**/audio.test/tone.wav', (route) =>
+      route.fulfill({ status: 200, contentType: 'audio/wav', body: wav }),
+    );
+    await page.route('**/api.yaohud.cn/api/music/**', async (route) => {
+      const url = new URL(route.request().url());
+      const source = url.pathname.endsWith('/wy')
+        ? 'wy'
+        : url.pathname.endsWith('/tidal')
+          ? 'tidal'
+          : 'kg';
+      const msg = url.searchParams.get('msg') || '';
+      const n = Number(url.searchParams.get('n') || 0);
+      const key = url.searchParams.get('key') || '';
+      calls.push({ source, msg, n, key });
+      if (source === 'wy') {
+        const title = msg.split(/\s+/)[0] || '未知歌曲';
+        const data = {
+          name: title,
+          songname: '云村歌手',
+          album: '网易云',
+          picture: 'https://img.test/wy.jpg',
+          musicurl: 'https://audio.test/tone.wav',
+          url: 'https://audio.test/tone.wav',
+        };
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ code: 200, msg: '请求成功', data }),
+        });
+        return;
+      }
+      const catalog = source === 'kg' ? kgCatalog : tidalCatalog;
+      const list = catalog[msg] || [];
+      if (n > 0) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            code: 200,
+            msg: '请求成功',
+            data: { name: msg, singer: '测试歌手', play_url: 'https://audio.test/tone.wav' },
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ code: 200, msg: '请求成功', data: { name: msg, songs: list } }),
+      });
+    });
+    const aiCalls = [];
+    await page.route('**/v1/chat/completions', async (route) => {
+      const body = JSON.parse(route.request().postData() || '{}');
+      aiCalls.push(body);
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          choices: [{ message: { content: '晴天 - 周杰伦\n稻香 - 周杰伦' } }],
+        }),
+      });
+    });
+    await page.goto('/');
+    await page.locator('.entry-choice--game').click();
+    await expect(page.locator('.music-hero__pills')).toContainText('网易云 · OmniRoute AI');
+
+    // 通用搜索：酷狗、Tidal 没有结果时回退到网易云接口
+    await page.locator('#music-search-input').fill('网易云专属');
+    await page.locator('.music-search__btn').click();
+    const searchResult = page.locator('.music-search-result');
+    await expect(searchResult).toBeVisible();
+    await expect(searchResult.locator('[data-testid="music-song"]')).toHaveCount(1);
+    await expect(searchResult.locator('[data-testid="music-song"]')).toContainText('网易云专属');
+    await expect(searchResult.locator('[data-testid="music-song"]')).toContainText('网易云');
+    await expect(searchResult.locator('[data-testid="music-song"]')).toHaveAttribute('data-source', 'wy');
+    expect(
+      calls.some(
+        (call) =>
+          call.source === 'wy' && call.msg === '网易云专属' && call.key === 'uRedDLPCaHqLgMYazRe',
+      ),
+    ).toBe(true);
+
+    await searchResult.locator('[data-testid="music-song"] .music-song__main').click();
+    const card = page.locator('[data-testid="music-card"]');
+    await expect(card).toHaveAttribute('data-status', 'playing');
+    await expect(card).toHaveAttribute('data-source', 'online');
+    await expect(page.locator('[data-testid="music-title"]')).toContainText('网易云专属');
+    await expect(page.locator('.mp-artist')).toContainText('网易云');
+
+    // OmniRoute AI 点歌：调用网关推荐歌名后自动搜索音乐接口
+    await page.locator('.music-link-btn').click();
+    await page.locator('#music-ai-input').fill('想听周杰伦');
+    await page.locator('.music-ai__btn').click();
+    await expect(page.locator('.music-ai__status--ready')).toContainText('OmniRoute 为「想听周杰伦」');
+    const aiResult = page.locator('.music-search-result');
+    await expect(aiResult).toBeVisible();
+    await expect(aiResult.locator('h3')).toContainText('AI 点歌');
+    await expect(aiResult.locator('[data-testid="music-song"]')).toHaveCount(2);
+    await expect(aiResult).toContainText('晴天');
+    await expect(aiResult).toContainText('稻香');
+    await expect(aiResult.locator('[data-testid="music-song"]').first()).toHaveAttribute(
+      'data-source',
+      'wy',
+    );
+    expect(aiCalls).toHaveLength(1);
+    expect(aiCalls[0].model).toBe('auto');
+    expect(
+      aiCalls[0].messages.some(
+        (message) => message.role === 'user' && message.content === '想听周杰伦',
+      ),
+    ).toBe(true);
+    await expect(page.locator('.music-ai__status a')).toHaveAttribute(
+      'href',
+      'https://github.com/cheaper-inference/OmniRoute',
+    );
   });
 });

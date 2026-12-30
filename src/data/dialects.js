@@ -692,6 +692,34 @@ export const DIALECTS = DIALECT_SEEDS.map((seed) => {
 
 export const DEFAULT_DIALECT_ID = DIALECTS[0].id;
 
+export const CHUANYU_DIALECT_IDS = ['sichuan', 'chongqing'];
+
+// 川渝骂人方言词条：合并四川话与重庆话的 sharp 语料并按文本去重，保证至少 300 条且条条不重复
+export const CHUANYU_SCOLD_PHRASES = (() => {
+  const seen = new Set();
+  const list = [];
+  DIALECTS.filter((dialect) => CHUANYU_DIALECT_IDS.includes(dialect.id)).forEach((dialect) => {
+    dialect.sharp.forEach((text, index) => {
+      if (seen.has(text)) return;
+      seen.add(text);
+      list.push({
+        id: `${dialect.id}-${index}`,
+        text,
+        dialectId: dialect.id,
+        dialect: dialect.name,
+      });
+    });
+  });
+  return list;
+})();
+
+export function getChuanyuScoldPhrases(dialectId = 'all') {
+  if (dialectId === 'sichuan' || dialectId === 'chongqing') {
+    return CHUANYU_SCOLD_PHRASES.filter((item) => item.dialectId === dialectId);
+  }
+  return CHUANYU_SCOLD_PHRASES;
+}
+
 export function getDialect(id) {
   return DIALECTS.find((item) => item.id === id) || DIALECTS[0];
 }

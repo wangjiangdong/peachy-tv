@@ -340,13 +340,25 @@ describe('ZWL：音乐播放器工具', () => {
     }
   });
 
-  it('fetchHotChart 同时请求酷狗与 Tidal 热歌榜并合并去重排名', async () => {
+  it('fetchHotChart 同时请求酷狗、Tidal 与网易云热歌榜并合并去重排名', async () => {
     const calls = [];
     const fetchImpl = async (requestUrl) => {
       const url = new URL(String(requestUrl));
       calls.push(url.toString());
       const msg = url.searchParams.get('msg');
       expect(msg).toBe(HOT_CHART_QUERY);
+      if (url.pathname.endsWith('/wy')) {
+        const n = Number(url.searchParams.get('n') || 1);
+        const wySongs = [
+          { name: '网易云热歌', songname: '云村歌手', album: '云村', picture: 'http://p1.music.126.net/wy.jpg' },
+          { name: '晴天', songname: '周杰伦', album: '叶惠美' },
+        ];
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ code: 200, data: wySongs[n - 1] || wySongs[0] }),
+        };
+      }
       const songs = url.pathname.endsWith('/kg')
         ? [
             { n: 1, name: '偏爱', singer: '张芸京' },
@@ -360,18 +372,68 @@ describe('ZWL：音乐播放器工具', () => {
       return { ok: true, status: 200, json: async () => ({ code: 200, data: { songs } }) };
     };
     const result = await fetchHotChart({ fetchImpl });
-    expect(calls).toHaveLength(2);
     expect(calls.some((item) => item.includes(YAOHUD_ENDPOINTS.kg))).toBe(true);
     expect(calls.some((item) => item.includes(YAOHUD_ENDPOINTS.tidal))).toBe(true);
-    expect(result.sources).toEqual({ kg: true, tidal: true });
+    expect(calls.some((item) => item.includes(YAOHUD_ENDPOINTS.wy))).toBe(true);
+    expect(result.sources).toEqual({ kg: true, tidal: true, wy: true });
     expect(result.tracks.map((track) => track.title)).toEqual([
       '偏爱',
       '热爱105°C的你',
+      '网易云热歌',
       '晴天',
       '四季予你',
     ]);
-    expect(result.tracks.map((track) => track.rank)).toEqual([1, 2, 3, 4]);
-    expect(result.tracks[2].source).toBe('kg');
+    expect(result.tracks.map((track) => track.rank)).toEqual([1, 2, 3, 4, 5]);
+    expect(result.tracks[2].source).toBe('wy');
+    expect(result.tracks[2].artwork).toBe('https://p1.music.126.net/wy.jpg');
+  });
+
+  it('网易云接口按 n 逐首搜索并在播放地址解析时优先使用 musicurl', async () => {
+    const calls = [];
+    const fetchImpl = async (requestUrl) => {
+      const url = new URL(String(requestUrl));
+      calls.push(url.toString());
+      const n = Number(url.searchParams.get('n') || 1);
+      const list = [
+        { name: '晴天', songname: '周杰伦', album: '叶惠美', picture: 'http://p1.music.126.net/a.jpg' },
+        { name: '晴天（温柔版）', songname: '小柔', album: '翻唱', picture: 'http://p1.music.126.net/b.jpg' },
+      ];
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          code: 200,
+          data: { ...(list[n - 1] || list[0]), musicurl: 'https://music.163.com/song/media/outer/url?id=1.mp3' },
+        }),
+      };
+    };
+    const tracks = await fetchMusicList('wy', '晴天', { fetchImpl, limit: 2 });
+    expect(tracks).toHaveLength(2);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toContain(YAOHUD_ENDPOINTS.wy);
+    expect(calls[0]).toContain(`key=${YAOHUD_API_KEY}`);
+    expect(calls[0]).toContain('n=1');
+    expect(tracks[0]).toMatchObject({
+      id: 'wy:晴天|周杰伦',
+      source: 'wy',
+      query: '晴天',
+      index: 1,
+      title: '晴天',
+      artist: '周杰伦',
+      artwork: 'https://p1.music.126.net/a.jpg',
+    });
+    expect(tracks[1].index).toBe(2);
+
+    const resolved = await resolveTrackPlayUrl(
+      { source: 'wy', title: '晴天', artist: '周杰伦', query: '晴天', index: 1 },
+      { fetchImpl },
+    );
+    expect(resolved).toMatchObject({
+      source: 'wy',
+      name: '晴天',
+      artist: '周杰伦',
+      url: 'https://music.163.com/song/media/outer/url?id=1.mp3',
+    });
   });
 
   it('pickRecommendTagIds 根据近期歌曲标签频次与最近顺序选标签，换一批会轮换', () => {
@@ -531,6 +593,7 @@ describe('ZWL：音乐播放器工具', () => {
         { id: 'kg:偏爱|陈奕迅', source: 'kg', query: '热歌榜', index: 1, title: '偏爱', artist: '陈奕迅', rank: 9 },
         { id: 'kg:偏爱|陈奕迅', source: 'kg', title: '偏爱', artist: '陈奕迅' },
         { title: '热爱105°C的你', artist: '阿肆', source: 'tidal', artwork: 'http://img.test/a.jpg' },
+        { title: '网易云热歌', artist: '云村歌手', source: 'wy', artwork: 'http://img.test/wy.jpg' },
         { title: '' },
       ],
       tagPools: {
@@ -543,10 +606,11 @@ describe('ZWL：音乐播放器工具', () => {
         unknownTag: [{ title: '未知标签', artist: '某人' }],
       },
     });
-    expect(snapshot.hotChart.map((track) => track.title)).toEqual(['偏爱', '热爱105°C的你']);
-    expect(snapshot.hotChart.map((track) => track.rank)).toEqual([1, 2]);
+    expect(snapshot.hotChart.map((track) => track.title)).toEqual(['偏爱', '热爱105°C的你', '网易云热歌']);
+    expect(snapshot.hotChart.map((track) => track.rank)).toEqual([1, 2, 3]);
     expect(snapshot.hotChart[1].artwork).toBe('https://img.test/a.jpg');
-    expect(snapshot.hotChartSources).toEqual({ kg: true, tidal: true });
+    expect(snapshot.hotChart[2].source).toBe('wy');
+    expect(snapshot.hotChartSources).toEqual({ kg: true, tidal: true, wy: true });
     expect(Object.keys(snapshot.tagPools)).toEqual(['anime', 'cute']);
     expect(snapshot.tagPools.anime).toHaveLength(2);
     expect(snapshot.tagPools.anime[0].reasonTag).toBe('anime');

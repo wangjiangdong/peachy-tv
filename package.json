@@ -2,7 +2,7 @@
   "name": "peachy-tv",
   "private": true,
   "version": "1.0.0",
-  "description": "ZWL · 淡粉与淡蓝的移动端追剧视频播放器（含次元音乐盒、二次元照片形象与方言安慰记录）",
+  "description": "ZWL · 淡粉与淡蓝的移动端追剧视频播放器（含次元音乐盒、二次元形象与恶魔娘 3D 记录页接入 OmniRoute AI）",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {

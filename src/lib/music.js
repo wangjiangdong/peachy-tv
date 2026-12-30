@@ -49,11 +49,17 @@ export const MUSIC_SNAPSHOT_TTL = 7 * 24 * 60 * 60 * 1000;
 export const YAOHUD_ENDPOINTS = {
   kg: 'https://api.yaohud.cn/api/music/kg',
   tidal: 'https://api.yaohud.cn/api/music/tidal',
+  wy: 'https://api.yaohud.cn/api/music/wy',
 };
 export const MUSIC_SOURCES = {
   kg: { id: 'kg', label: '酷狗', color: '#6FA8FF' },
   tidal: { id: 'tidal', label: 'Tidal', color: '#9B7BFF' },
+  wy: { id: 'wy', label: '网易云', color: '#F25C78' },
 };
+
+// 网易云接口一次只返回一首（按 n 序号翻页），搜索与热歌榜按需多取几首
+export const WY_SEARCH_LIMIT = 6;
+export const WY_HOT_LIMIT = 3;
 export const HOT_CHART_QUERY = '热歌榜';
 
 export const MUSIC_TAGS = {
@@ -142,11 +148,14 @@ export function normalizeYaohudTrack(rawSong, source = 'kg', query = '') {
   const title = String(rawSong.name ?? rawSong.title ?? rawSong.songname ?? '').trim();
   if (!title) return null;
   const artist =
-    String(rawSong.singer ?? rawSong.artist ?? rawSong.author ?? '').trim() || '未知歌手';
+    String(rawSong.singer ?? rawSong.artist ?? rawSong.author ?? rawSong.songname ?? '').trim() ||
+    '未知歌手';
   const album = String(rawSong.album ?? '').trim();
   const index = Math.max(0, Math.floor(Number(rawSong.n ?? rawSong.index ?? 0) || 0));
   const safeSource = YAOHUD_ENDPOINTS[source] ? source : 'kg';
-  const rawArtwork = toHttpsUrl(rawSong.image || rawSong.cover || rawSong.pic || rawSong.artwork || '');
+  const rawArtwork = toHttpsUrl(
+    rawSong.image || rawSong.cover || rawSong.pic || rawSong.picture || rawSong.artwork || '',
+  );
   const tidalDirect = safeSource === 'tidal' ? buildTidalDirectArtwork(rawArtwork) : '';
   const artwork = tidalDirect || rawArtwork;
   const artworkAlt = tidalDirect ? rawArtwork : '';
@@ -166,6 +175,22 @@ export function normalizeYaohudTrack(rawSong, source = 'kg', query = '') {
     genreId: genreFromTags(tags),
     duration: Number(rawSong.duration) > 0 ? Number(rawSong.duration) : 0,
   };
+}
+
+// 网易云接口返回单曲详情（name / songname 歌手 / picture 封面），转成与酷狗 Tidal 一致的歌曲结构
+function normalizeWyTrack(data, query, index) {
+  if (!data || typeof data !== 'object') return null;
+  const safeIndex = Number(index) > 0 ? Math.floor(Number(index)) : 1;
+  const raw = {
+    ...data,
+    n: safeIndex,
+    name: data.name || data.title || data.songtitle || '',
+    singer: data.singer || data.artist || data.songname || '',
+    cover: data.cover || data.picture || data.pic || data.image || '',
+  };
+  const track = normalizeYaohudTrack(raw, 'wy', query);
+  if (!track) return null;
+  return { ...track, index: safeIndex, query: String(query || '').trim() };
 }
 
 function parseSongText(text, source, query) {
@@ -294,6 +319,25 @@ export async function yaohudRequest(source, params = {}, options = {}) {
 export async function fetchMusicList(source, rawQuery, options = {}) {
   const query = String(rawQuery ?? '').trim();
   if (!query) return [];
+  if (source === 'wy') {
+    const limit = Math.max(1, Math.min(Number(options.limit) || WY_SEARCH_LIMIT, 10));
+    const tracks = [];
+    const seen = new Set();
+    for (let index = 1; index <= limit; index += 1) {
+      try {
+        const payload = await yaohudRequest('wy', { msg: query, n: index }, options);
+        const track = normalizeWyTrack(payload?.data, query, index);
+        if (track && !seen.has(track.id)) {
+          seen.add(track.id);
+          tracks.push(track);
+        }
+      } catch (error) {
+        if (index === 1) throw error;
+        break;
+      }
+    }
+    return tracks;
+  }
   const payload = await yaohudRequest(source, { msg: query }, options);
   const data = payload.data || {};
   const rawSongs = Array.isArray(data.songs) ? data.songs : [];
@@ -309,21 +353,23 @@ function trackDedupeKey(track) {
 }
 
 export async function fetchHotChart(options = {}) {
-  const [kgResult, tidalResult] = await Promise.allSettled([
+  const [kgResult, tidalResult, wyResult] = await Promise.allSettled([
     fetchMusicList('kg', HOT_CHART_QUERY, options),
     fetchMusicList('tidal', HOT_CHART_QUERY, options),
+    fetchMusicList('wy', HOT_CHART_QUERY, { ...options, limit: WY_HOT_LIMIT }),
   ]);
   const kgTracks = kgResult.status === 'fulfilled' ? kgResult.value : [];
   const tidalTracks = tidalResult.status === 'fulfilled' ? tidalResult.value : [];
-  if (!kgTracks.length && !tidalTracks.length) {
+  const wyTracks = wyResult.status === 'fulfilled' ? wyResult.value : [];
+  if (!kgTracks.length && !tidalTracks.length && !wyTracks.length) {
     const reason = kgResult.status === 'rejected' ? kgResult.reason : tidalResult.reason;
     throw new Error(reason?.message || '热门榜单暂时无法获取');
   }
   const merged = [];
   const seen = new Set();
-  const max = Math.max(kgTracks.length, tidalTracks.length);
+  const max = Math.max(kgTracks.length, tidalTracks.length, wyTracks.length);
   for (let i = 0; i < max; i += 1) {
-    for (const item of [kgTracks[i], tidalTracks[i]]) {
+    for (const item of [kgTracks[i], tidalTracks[i], wyTracks[i]]) {
       if (!item) continue;
       const key = trackDedupeKey(item);
       if (seen.has(key)) continue;
@@ -336,6 +382,7 @@ export async function fetchHotChart(options = {}) {
     sources: {
       kg: kgTracks.length > 0,
       tidal: tidalTracks.length > 0,
+      wy: wyTracks.length > 0,
     },
   };
 }
@@ -411,7 +458,7 @@ function cleanSnapshotTrack(value) {
   if (!title) return null;
   const artist = String(value.artist ?? '未知歌手').trim() || '未知歌手';
   const album = String(value.album ?? '').trim();
-  const source = value.source === 'tidal' ? 'tidal' : 'kg';
+  const source = MUSIC_SOURCES[value.source] ? value.source : 'kg';
   const rawTags = Array.isArray(value.tags) ? value.tags.filter((id) => MUSIC_TAGS[id]) : [];
   const tags = rawTags.length ? rawTags : deriveMusicTags({ title, artist, album });
   const track = {
@@ -474,6 +521,7 @@ export function normalizeMusicSnapshot(payload) {
     hotChartSources: {
       kg: Boolean(payload.hotChartSources?.kg ?? hotChart.some((track) => track.source === 'kg')),
       tidal: Boolean(payload.hotChartSources?.tidal ?? hotChart.some((track) => track.source === 'tidal')),
+      wy: Boolean(payload.hotChartSources?.wy ?? hotChart.some((track) => track.source === 'wy')),
     },
     tagPools,
   };
@@ -558,9 +606,11 @@ export async function fetchTrackDetail(source, query, index, options = {}) {
   return {
     source,
     name: String(data.name ?? '').trim(),
-    artist: String(data.singer ?? data.artist ?? '').trim(),
-    url: toHttpsUrl(data.play_url || data.url || data.playUrl || data.src || ''),
-    artwork: toHttpsUrl(data.cover || data.pic || data.image || ''),
+    artist: String(data.singer ?? data.artist ?? data.songname ?? '').trim(),
+    url: toHttpsUrl(
+      data.play_url || data.musicurl || data.url || data.playUrl || data.src || '',
+    ),
+    artwork: toHttpsUrl(data.cover || data.picture || data.pic || data.image || ''),
     duration: Number(data.duration) > 0 ? Number(data.duration) : 0,
   };
 }
@@ -574,7 +624,12 @@ function nameMatches(a, b) {
 
 export async function resolveTrackPlayUrl(track, options = {}) {
   if (!track || track.localOnly) return null;
-  const order = track.source === 'tidal' ? ['tidal', 'kg'] : ['kg', 'tidal'];
+  const order =
+    track.source === 'wy'
+      ? ['wy', 'kg', 'tidal']
+      : track.source === 'tidal'
+        ? ['tidal', 'kg', 'wy']
+        : ['kg', 'tidal', 'wy'];
   for (const source of order) {
     if (track.source === source && track.query && Number(track.index) > 0) {
       try {
@@ -588,7 +643,11 @@ export async function resolveTrackPlayUrl(track, options = {}) {
     }
     const searchQuery = `${track.title} ${track.artist && track.artist !== '未知歌手' ? track.artist : ''}`.trim();
     try {
-      const list = await fetchMusicList(source, searchQuery, options);
+      const list = await fetchMusicList(
+        source,
+        searchQuery,
+        source === 'wy' ? { ...options, limit: 3 } : options,
+      );
       const match = list.find((item) => nameMatches(item.title, track.title)) || list[0];
       if (!match) continue;
       const detail = await fetchTrackDetail(source, match.query, match.index, options);

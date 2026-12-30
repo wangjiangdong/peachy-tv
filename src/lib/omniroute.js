@@ -1,0 +1,225 @@
+// ZWL · OmniRoute AI 网关接入
+// 默认连接本机 http://localhost:20128/v1（OpenAI 兼容 /chat/completions），
+// 网关未启动时抛出中文提示，界面自动回退到恶魔娘本地人格。
+
+import { OMNIROUTE_GITHUB_URL } from '../data/ais';
+
+export { OMNIROUTE_GITHUB_URL };
+
+export const OMNIROUTE_BASE_URL = 'http://localhost:20128/v1';
+export const OMNIROUTE_MODEL = 'auto';
+export const OMNIROUTE_STORAGE_KEY = 'peachy.v1.omniroute';
+export const DEMON_SYSTEM_PROMPT =
+  '你是 ZWL 应用记录页里的恶魔娘，一个傲娇、嘴硬心软、可爱又有点毒的二次元小恶魔。说话简短口语化，带一点川渝味，不超过 60 字，不针对现实中的具体人。';
+
+function getStorage(storage) {
+  if (storage) return storage;
+  try {
+    return globalThis.localStorage || null;
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeBaseUrl(value) {
+  const raw = String(value ?? '').trim() || OMNIROUTE_BASE_URL;
+  let base = raw.replace(/\/+$/, '');
+  if (/\/chat\/completions$/i.test(base)) return base;
+  if (!/\/v\d+$/i.test(base)) base = `${base}/v1`;
+  return base;
+}
+
+export function readOmnirouteConfig(storage) {
+  const store = getStorage(storage);
+  const config = { baseUrl: OMNIROUTE_BASE_URL, apiKey: '', model: OMNIROUTE_MODEL };
+  if (!store) return config;
+  try {
+    const parsed = JSON.parse(store.getItem(OMNIROUTE_STORAGE_KEY) || 'null');
+    if (!parsed || typeof parsed !== 'object') return config;
+    if (typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim()) {
+      config.baseUrl = normalizeBaseUrl(parsed.baseUrl);
+    }
+    if (typeof parsed.apiKey === 'string') config.apiKey = parsed.apiKey.trim();
+    if (typeof parsed.model === 'string' && parsed.model.trim()) config.model = parsed.model.trim();
+    return config;
+  } catch {
+    return config;
+  }
+}
+
+export function writeOmnirouteConfig(patch = {}, storage) {
+  const store = getStorage(storage);
+  const current = readOmnirouteConfig(storage);
+  const next = {
+    baseUrl: normalizeBaseUrl(patch.baseUrl ?? current.baseUrl),
+    apiKey: String(patch.apiKey ?? current.apiKey ?? '').trim(),
+    model: String(patch.model ?? current.model ?? OMNIROUTE_MODEL).trim() || OMNIROUTE_MODEL,
+  };
+  if (store) {
+    try {
+      store.setItem(OMNIROUTE_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // 存储不可用时仅本次生效
+    }
+  }
+  return next;
+}
+
+export function buildOmnirouteChatUrl(baseUrl) {
+  const base = normalizeBaseUrl(baseUrl);
+  return /\/chat\/completions$/i.test(base) ? base : `${base}/chat/completions`;
+}
+
+export function parseOmnirouteReply(payload) {
+  if (!payload || typeof payload !== 'object') return '';
+  const content =
+    payload.choices?.[0]?.message?.content ??
+    payload.choices?.[0]?.text ??
+    payload.message?.content ??
+    payload.data?.content ??
+    payload.content ??
+    '';
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (typeof part === 'string' ? part : part?.text || ''))
+      .join('')
+      .trim();
+  }
+  return String(content ?? '').trim();
+}
+
+/**
+ * 向 OmniRoute 发送对话消息，返回 AI 文本回复
+ */
+export async function askOmniroute(
+  messages,
+  {
+    fetchImpl = globalThis.fetch,
+    baseUrl,
+    apiKey,
+    model,
+    temperature = 0.8,
+    timeoutMs = 15000,
+    signal,
+    storage,
+  } = {},
+) {
+  if (typeof fetchImpl !== 'function') throw new Error('当前环境不支持网络请求');
+  const config = readOmnirouteConfig(storage);
+  const requestUrl = buildOmnirouteChatUrl(baseUrl || config.baseUrl);
+  const controller =
+    typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timedOut = false;
+  let timer = 0;
+  let onExternalAbort = null;
+  if (controller) {
+    if (signal) {
+      onExternalAbort = () => controller.abort();
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener?.('abort', onExternalAbort, { once: true });
+    }
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, Math.max(1000, Number(timeoutMs) || 15000));
+  }
+  const cleanup = () => {
+    clearTimeout(timer);
+    if (signal && onExternalAbort) signal.removeEventListener?.('abort', onExternalAbort);
+  };
+  let response;
+  try {
+    response = await fetchImpl(requestUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(config.apiKey || apiKey
+          ? { Authorization: `Bearer ${apiKey || config.apiKey}` }
+          : {}),
+      },
+      body: JSON.stringify({
+        model: model || config.model || OMNIROUTE_MODEL,
+        messages: Array.isArray(messages) ? messages : [],
+        temperature,
+        stream: false,
+      }),
+      signal: controller?.signal,
+    });
+  } catch (error) {
+    cleanup();
+    if (signal?.aborted) {
+      const abortError = new Error('对话已取消');
+      abortError.name = 'AbortError';
+      throw abortError;
+    }
+    if (timedOut) throw new Error('OmniRoute 响应超时，请稍后重试');
+    throw new Error('连接 OmniRoute 失败，请确认本机 OmniRoute 已启动（默认 http://localhost:20128）');
+  }
+  cleanup();
+  if (!response || !response.ok) {
+    let detail = '';
+    try {
+      const body = await response?.json?.();
+      detail = body?.error?.message || body?.msg || '';
+    } catch {
+      detail = '';
+    }
+    throw new Error(`OmniRoute 返回异常（HTTP ${response?.status ?? '网络错误'}）${detail ? `：${detail}` : ''}`);
+  }
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error('OmniRoute 返回了无法解析的数据');
+  }
+  if (payload?.error) {
+    throw new Error(String(payload.error.message || payload.error || 'OmniRoute 返回错误'));
+  }
+  const reply = parseOmnirouteReply(payload);
+  if (!reply) throw new Error('OmniRoute 没有返回内容，请检查网关与模型配置');
+  return reply;
+}
+
+/**
+ * 从 AI 回复里解析出「歌名 - 歌手」推荐（也支持《歌名》、1. 歌名 等写法）
+ */
+export function parseSongSuggestions(text, limit = 4) {
+  const lines = String(text ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*\d+\s*[.、)）:：-]\s*/, '').replace(/^[-*•]\s*/, '').trim())
+    .filter(Boolean);
+  const songs = [];
+  const seen = new Set();
+  for (const line of lines) {
+    let title = '';
+    let artist = '';
+    const bracketed = line.match(/《([^》]{1,40})》/);
+    if (bracketed) {
+      title = bracketed[1].trim();
+      artist = line.replace(/《[^》]*》/, '').replace(/^[\s\-—–:：]+/, '').trim();
+    } else {
+      const parts = line.split(/\s*[-—–|｜]\s*/);
+      if (parts.length === 1) {
+        const tokens = parts[0].trim().split(/\s+/);
+        if (tokens.length === 2) {
+          title = tokens[0];
+          artist = tokens[1];
+        } else {
+          title = parts[0];
+        }
+      } else {
+        title = (parts[0] || '').replace(/[《》]/g, '').trim();
+        artist = parts.slice(1).join(' ').trim();
+      }
+    }
+    title = title.replace(/^[《「『"“]|[》」』"”]$/g, '').trim().slice(0, 40);
+    if (!title || title.length < 1) continue;
+    if (/^(好的|推荐|歌单|以下是|当然|给你)/.test(title) && !artist) continue;
+    const key = title.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    songs.push({ title, artist: artist.replace(/^歌手[:：]?/, '').trim().slice(0, 30) });
+    if (songs.length >= limit) break;
+  }
+  return songs;
+}

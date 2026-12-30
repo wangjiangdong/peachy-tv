@@ -21,6 +21,7 @@ import AcgImage from '../AcgImage';
 import AnimeGirl from './AnimeGirl';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import { STORAGE_KEYS } from '../../lib/theme';
+import { askOmniroute, parseSongSuggestions, OMNIROUTE_GITHUB_URL } from '../../lib/omniroute';
 import {
   MUSIC_GENRES,
   MUSIC_SOURCES,
@@ -69,7 +70,7 @@ function sanitizeMusicTrack(value) {
   if (!title) return null;
   const artist = String(value.artist || '未知歌手').trim() || '未知歌手';
   const album = String(value.album || '').trim();
-  const source = value.source === 'tidal' ? 'tidal' : 'kg';
+  const source = MUSIC_SOURCES[value.source] ? value.source : 'kg';
   const rawTags = Array.isArray(value.tags) ? value.tags.filter((id) => MUSIC_TAGS[id]) : [];
   const tags = rawTags.length ? rawTags : deriveMusicTags({ title, artist, album });
   const genreId = MUSIC_GENRES[value.genreId] ? value.genreId : classifyMusic(title).id;
@@ -292,7 +293,7 @@ export default function MusicPlayer({ onBack }) {
   const [top, setTop] = useState({
     status: 'loading',
     tracks: [],
-    sources: { kg: false, tidal: false },
+    sources: { kg: false, tidal: false, wy: false },
     error: '',
     fromSnapshot: false,
   });
@@ -300,6 +301,8 @@ export default function MusicPlayer({ onBack }) {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchState, setSearchState] = useState({ status: 'idle', query: '', tracks: [], error: '' });
+  const [aiMood, setAiMood] = useState('');
+  const [aiDj, setAiDj] = useState({ status: 'idle', message: '' });
 
   const audioRef = useRef(null);
   const synthRef = useRef(null);
@@ -403,7 +406,7 @@ export default function MusicPlayer({ onBack }) {
         setTop({
           status: 'error',
           tracks: [],
-          sources: { kg: false, tidal: false },
+          sources: { kg: false, tidal: false, wy: false },
           error: friendlyMusicError(error, '热门榜单暂时没有连上，稍后再试试～'),
           fromSnapshot: false,
         });
@@ -754,47 +757,126 @@ export default function MusicPlayer({ onBack }) {
     }
   }
 
+  // 依次尝试酷狗、Tidal、网易云：任一来源有结果就返回，全部失败才报错
+  async function searchMusicSources(query, token) {
+    const errors = [];
+    for (const source of ['kg', 'tidal', 'wy']) {
+      try {
+        const results = await fetchMusicList(
+          source,
+          query,
+          source === 'wy' ? { limit: 4 } : undefined,
+        );
+        if (token !== searchTokenRef.current) return [];
+        if (results.length) return results;
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (errors.length >= 3) throw errors[errors.length - 1];
+    return [];
+  }
+
   async function runSearch(rawQuery) {
     const query = String(rawQuery ?? '').trim().slice(0, 40);
     if (!query) return;
     const token = ++searchTokenRef.current;
+    setAiDj({ status: 'idle', message: '' });
     setSearchQuery(query);
     setActiveTab('recommend');
     setSearchState({ status: 'searching', query, tracks: [], error: '' });
     try {
-      const results = await fetchMusicList('kg', query);
-      if (token !== searchTokenRef.current) return;
-      if (results.length) {
-        setSearchState({ status: 'ready', query, tracks: results, error: '' });
-        return;
-      }
-      const tidalResults = await fetchMusicList('tidal', query);
+      const tracks = await searchMusicSources(query, token);
       if (token !== searchTokenRef.current) return;
       setSearchState({
         status: 'ready',
         query,
-        tracks: tidalResults,
-        error: tidalResults.length ? '' : '没有找到相关歌曲，换个关键词试试～',
+        tracks,
+        error: tracks.length ? '' : '没有找到相关歌曲，换个关键词试试～',
       });
     } catch {
-      try {
-        const tidalResults = await fetchMusicList('tidal', query);
+      if (token !== searchTokenRef.current) return;
+      setSearchState({
+        status: 'error',
+        query,
+        tracks: [],
+        error: '搜索暂时没有回应，稍后再试试～',
+      });
+    }
+  }
+
+  // OmniRoute AI 点歌：让 OmniRoute 根据心情推荐歌名，再用音乐接口找到对应歌曲
+  async function runAiPick(event) {
+    event?.preventDefault?.();
+    if (aiDj.status === 'loading') return;
+    const mood = aiMood.trim() || '随便来几首好听的歌';
+    const token = ++searchTokenRef.current;
+    setActiveTab('recommend');
+    setAiDj({ status: 'loading', message: `OmniRoute 正在为「${mood}」挑歌…` });
+    try {
+      const reply = await askOmniroute(
+        [
+          {
+            role: 'system',
+            content:
+              '你是音乐推荐助手。根据用户心情只推荐 3 首歌，每行严格按「歌名 - 歌手」输出，不要编号和多余解释。',
+          },
+          { role: 'user', content: mood },
+        ],
+        { timeoutMs: 12000 },
+      );
+      if (token !== searchTokenRef.current) return;
+      const suggestions = parseSongSuggestions(reply, 3);
+      if (!suggestions.length) throw new Error('AI 没有返回可识别的歌名，换个心情试试～');
+      const tracks = [];
+      const seen = new Set();
+      for (const suggestion of suggestions) {
+        const queryText = suggestion.artist
+          ? `${suggestion.title} ${suggestion.artist}`
+          : suggestion.title;
+        let found = null;
+        for (const source of ['kg', 'wy']) {
+          try {
+            const list = await fetchMusicList(
+              source,
+              queryText,
+              source === 'wy' ? { limit: 2 } : undefined,
+            );
+            if (token !== searchTokenRef.current) return;
+            const target = suggestion.title.toLowerCase();
+            const match =
+              list.find((item) => {
+                const title = String(item.title || '').toLowerCase();
+                return title.includes(target) || target.includes(title);
+              }) || list[0];
+            if (match) {
+              found = match;
+              break;
+            }
+          } catch {
+            // 尝试下一个音乐来源
+          }
+        }
         if (token !== searchTokenRef.current) return;
-        setSearchState({
-          status: 'ready',
-          query,
-          tracks: tidalResults,
-          error: tidalResults.length ? '' : '搜索暂时没有回应，稍后再试试～',
-        });
-      } catch {
-        if (token !== searchTokenRef.current) return;
-        setSearchState({
-          status: 'error',
-          query,
-          tracks: [],
-          error: '搜索暂时没有回应，稍后再试试～',
-        });
+        if (found && !seen.has(found.id)) {
+          seen.add(found.id);
+          tracks.push(found);
+        }
       }
+      if (!tracks.length) throw new Error('音乐接口暂时搜不到这些歌，换个心情试试～');
+      const label = `AI 点歌 · ${mood}`;
+      setAiDj({ status: 'ready', message: `OmniRoute 为「${mood}」挑了 ${tracks.length} 首歌` });
+      setSearchQuery(label);
+      setSearchState({ status: 'ready', query: label, tracks, error: '', aiPick: true });
+    } catch (error) {
+      if (token !== searchTokenRef.current) return;
+      setAiDj({
+        status: 'error',
+        message: friendlyMusicError(
+          error,
+          'OmniRoute 暂时连不上，请确认本机已启动 OmniRoute 网关（http://localhost:20128/v1）',
+        ),
+      });
     }
   }
 
@@ -806,6 +888,7 @@ export default function MusicPlayer({ onBack }) {
   function clearSearch() {
     searchTokenRef.current += 1;
     setSearchQuery('');
+    setAiDj({ status: 'idle', message: '' });
     setSearchState({ status: 'idle', query: '', tracks: [], error: '' });
   }
 
@@ -844,6 +927,7 @@ export default function MusicPlayer({ onBack }) {
               <li><Sparkles size={12} aria-hidden="true" /> 标签推荐</li>
               <li><Trophy size={12} aria-hidden="true" /> TOP 热歌榜</li>
               <li><Heart size={12} aria-hidden="true" /> 心动收藏</li>
+              <li><Sparkles size={12} aria-hidden="true" /> 网易云 · OmniRoute AI</li>
             </ul>
           </div>
           <AcgImage
@@ -1069,6 +1153,48 @@ export default function MusicPlayer({ onBack }) {
                 </button>
               ))}
             </div>
+            <form className="music-ai" onSubmit={runAiPick} aria-label="OmniRoute AI 点歌">
+              <span className="music-ai__badge">
+                <Sparkles size={12} aria-hidden="true" /> OmniRoute AI
+              </span>
+              <label className="sr-only" htmlFor="music-ai-input">
+                说说心情让 OmniRoute 点歌
+              </label>
+              <input
+                id="music-ai-input"
+                type="text"
+                value={aiMood}
+                onChange={(event) => setAiMood(event.target.value)}
+                placeholder="说说现在的心情，让 OmniRoute 帮你点歌"
+                maxLength={40}
+                autoComplete="off"
+                disabled={aiDj.status === 'loading'}
+              />
+              <button
+                type="submit"
+                className="music-ai__btn"
+                disabled={aiDj.status === 'loading'}
+                aria-label="OmniRoute AI 点歌"
+              >
+                {aiDj.status === 'loading' ? (
+                  <LoaderCircle size={14} className="spin" aria-hidden="true" />
+                ) : (
+                  <Sparkles size={14} aria-hidden="true" />
+                )}
+                点歌
+              </button>
+              {aiDj.status === 'ready' || aiDj.status === 'error' ? (
+                <p
+                  className={`music-ai__status music-ai__status--${aiDj.status}`}
+                  role={aiDj.status === 'error' ? 'alert' : 'status'}
+                >
+                  {aiDj.message} ·{' '}
+                  <a href={OMNIROUTE_GITHUB_URL} target="_blank" rel="noopener noreferrer">
+                    查看 OmniRoute 安装说明
+                  </a>
+                </p>
+              ) : null}
+            </form>
           </section>
 
           {activeTab === 'recommend' && searching ? (
@@ -1081,7 +1207,10 @@ export default function MusicPlayer({ onBack }) {
             <section className="music-panel music-search-result" aria-label="搜索结果">
               <div className="music-panel__head">
                 <div>
-                  <h3><Search size={16} aria-hidden="true" /> 搜索「{searchState.query}」</h3>
+                  <h3>
+                    <Search size={16} aria-hidden="true" />{' '}
+                    {searchState.aiPick ? 'AI 点歌' : '搜索'}「{searchState.query}」
+                  </h3>
                   <p className="music-panel__sub">找到 {searchState.tracks.length} 首歌曲</p>
                 </div>
                 <button type="button" className="music-link-btn" onClick={clearSearch}>
