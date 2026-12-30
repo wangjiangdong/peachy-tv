@@ -262,7 +262,6 @@ export default function RecordApp({ onBack }) {
           userMessage,
           { role: 'assistant', content: reply },
         ].slice(-10);
-        if (reply.length <= 100) speak(reply, 'sichuan', 'chat', { pitch: 1.14 });
       } catch (error) {
         setAiMode('offline');
         setAiProvider('');

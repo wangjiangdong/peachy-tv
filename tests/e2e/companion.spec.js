@@ -653,7 +653,8 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     expect(randomSpeech.text.length).toBeGreaterThan(4);
     await expect(page.locator('.demon-bubble')).toContainText(randomSpeech.text);
 
-    // 与接入 AI 的恶魔娘对话：通用助手式回答，支持连续对话
+    // 与接入 AI 的恶魔娘对话：通用助手式回答，支持连续对话，AI 回复只用文字不朗读
+    const spokenBeforeChat = await page.evaluate(() => window.__speechState.spoken.length);
     await page.locator('#demon-chat-input').fill('今天好累');
     await page.locator('.demon-chat__send').click();
     await expect(page.locator('.demon-bubble')).toContainText('本恶魔陪你慢慢聊');
@@ -680,6 +681,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
         (message) => message.role === 'user' && message.content === '帮我写一句周报',
       ),
     ).toBe(true);
+    expect(await page.evaluate(() => window.__speechState.spoken.length)).toBe(spokenBeforeChat);
   });
 
   test('记录页：OmniRoute 不可用时自动切换免密钥在线 AI，无需本地部署', async ({ page }) => {
