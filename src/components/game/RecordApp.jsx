@@ -47,9 +47,9 @@ const INSTALL_STEP_MS = 110;
 const INSTALL_THRESHOLD = 10;
 
 const FALLBACK_REPLIES = [
-  '哼，AI 现在在打盹呢，先记在小本本上，等它醒来我骂得更凶！',
-  '莫急莫急，本恶魔的 AI 大脑正在歇气，先手动替你吼一嗓子！',
-  '切，网速不给力还想让我开麦？稍等片刻再来嘛～',
+  '哼，AI 现在在打盹呢，网络恢复后再问我吧～想听川渝方言的话，我可以先读给你听！',
+  '莫急莫急，本恶魔的 AI 大脑正在歇气，一会儿就能接着回答你的问题。',
+  '切，网速不给力还想让我开麦？稍等片刻再来问我嘛～',
 ];
 
 const INSTALL_STEPS = [
@@ -74,7 +74,7 @@ export default function RecordApp({ onBack }) {
   const { url: acgUrl, refresh: refreshAcg } = useAcgImage();
   const [photoFailed, setPhotoFailed] = useState(false);
   const [bubble, setBubble] = useState(
-    '哼，谁惹你不开心了？点我或者选一条川渝方言，我让 AI 替我骂回去！',
+    '你好呀，我是恶魔娘～有什么想问的尽管说：学习、编程、写作、生活都能聊，和 DeepSeek 一样有问必答！',
   );
   const [aiMode, setAiMode] = useState('idle');
   const [aiProvider, setAiProvider] = useState('');
@@ -97,6 +97,7 @@ export default function RecordApp({ onBack }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const modelRef = useRef(null);
   const panelRef = useRef(null);
+  const historyRef = useRef([]);
 
   const platform = useMemo(
     () => detectPlatform(typeof navigator !== 'undefined' ? navigator.userAgent : ''),
@@ -229,10 +230,13 @@ export default function RecordApp({ onBack }) {
       setBubble('恶魔娘正在想怎么回你…');
       try {
         let streamingStarted = false;
+        const userMessage = { role: 'user', content };
+        const priorHistory = historyRef.current.slice(-8);
         const { reply, provider } = await askDemonAi(
           [
             { role: 'system', content: DEMON_SYSTEM_PROMPT },
-            { role: 'user', content },
+            ...priorHistory,
+            userMessage,
           ],
           {
             timeoutMs: 20000,
@@ -253,7 +257,12 @@ export default function RecordApp({ onBack }) {
         setAiNote('');
         setBubble(reply);
         setScoldNow('');
-        speak(reply, 'sichuan', 'chat', { pitch: 1.14 });
+        historyRef.current = [
+          ...priorHistory,
+          userMessage,
+          { role: 'assistant', content: reply },
+        ].slice(-10);
+        if (reply.length <= 100) speak(reply, 'sichuan', 'chat', { pitch: 1.14 });
       } catch (error) {
         setAiMode('offline');
         setAiProvider('');
@@ -370,7 +379,7 @@ export default function RecordApp({ onBack }) {
         <div className="game-brand">
           <ZwlLogo className="game-brand__logo" decorative />
         </div>
-        <span className="record-chip" title="恶魔娘 · 川渝开骂 · OmniRoute AI">
+        <span className="record-chip" title="恶魔娘 · AI 助手 · 川渝方言">
           <Flame size={14} aria-hidden="true" />
           <span>恶魔娘</span>
         </span>
@@ -378,12 +387,10 @@ export default function RecordApp({ onBack }) {
 
       <main className="record-main record-main--demon">
         <section className="record-intro record-intro--demon" aria-label="恶魔娘说明">
-          <p className="record-kicker">ZWL · DEMON × OMNIROUTE</p>
-          <h1>恶魔娘 · 川渝开骂</h1>
+          <p className="record-kicker">ZWL · DEMON AI 助手</p>
+          <h1>恶魔娘 · AI 助手</h1>
           <p>
-            恶魔娘已接入 AI（默认使用免密钥在线 AI，无需在本地部署；OmniRoute 可用时优先走
-            OmniRoute）：点她或点一条川渝方言，她会用声音替你骂出来；收藏的方言和安装的 AI
-            都会存进「我的下载」。
+            恶魔娘接入通用 AI，和 DeepSeek 一样有问必答：学习、编程、写作、生活都能聊，支持连续对话；也可以点她或打开「川渝骂人方言」听她用声音念词条。收藏的方言和安装的 AI 都会存进「我的下载」。
           </p>
         </section>
 
@@ -459,8 +466,8 @@ export default function RecordApp({ onBack }) {
               type="text"
               value={chatDraft}
               onChange={(event) => setChatDraft(event.target.value)}
-              placeholder="跟恶魔娘说句话，AI 会替她回答…"
-              maxLength={120}
+              placeholder="问恶魔娘任何问题，像 DeepSeek 一样有问必答…"
+              maxLength={300}
               disabled={chatBusy}
               autoComplete="off"
             />
@@ -541,7 +548,7 @@ export default function RecordApp({ onBack }) {
 
         <p className="record-disclaimer">
           <MessagesSquare size={13} aria-hidden="true" />
-          纯属搞笑吐槽，不针对具体的人；点击方言词条会调用浏览器语音朗读，恶魔娘的 AI 回复来自 OmniRoute。
+          恶魔娘是通用 AI 助手，可以问学习、编程、生活等任何问题；川渝方言词条纯属搞笑吐槽，不针对具体的人，点击词条会调用浏览器语音朗读。
         </p>
       </main>
 

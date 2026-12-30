@@ -9715,7 +9715,10 @@ p {
 
 .demon-bubble span {
   min-width: 0;
+  white-space: pre-wrap;
   word-break: break-word;
+  max-height: 168px;
+  overflow-y: auto;
 }
 
 .demon-stage__model {

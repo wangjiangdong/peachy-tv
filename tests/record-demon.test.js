@@ -152,6 +152,10 @@ describe('ZWL：OmniRoute AI 接入', () => {
   });
 
   it('解析 OpenAI 兼容回复与歌单建议', () => {
+    expect(DEMON_SYSTEM_PROMPT).toContain('通用');
+    expect(DEMON_SYSTEM_PROMPT).toContain('DeepSeek');
+    expect(DEMON_SYSTEM_PROMPT).not.toContain('川渝味');
+    expect(DEMON_SYSTEM_PROMPT).toContain('不要主动骂人');
     expect(
       parseOmnirouteReply({ choices: [{ message: { content: ' 哼，才不理你呢 ' } }] }),
     ).toBe('哼，才不理你呢');

@@ -581,7 +581,7 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          choices: [{ message: { content: '哼，莫怄气，本恶魔替你骂回去！' } }],
+          choices: [{ message: { content: '哼，莫怄气，本恶魔陪你慢慢聊！' } }],
         }),
       });
     });
@@ -653,17 +653,31 @@ test.describe('ZWL 入口选择、音乐播放器与方言记录', () => {
     expect(randomSpeech.text.length).toBeGreaterThan(4);
     await expect(page.locator('.demon-bubble')).toContainText(randomSpeech.text);
 
-    // 与接入 OmniRoute 的恶魔娘对话
+    // 与接入 AI 的恶魔娘对话：通用助手式回答，支持连续对话
     await page.locator('#demon-chat-input').fill('今天好累');
     await page.locator('.demon-chat__send').click();
-    await expect(page.locator('.demon-bubble')).toContainText('本恶魔替你骂回去');
+    await expect(page.locator('.demon-bubble')).toContainText('本恶魔陪你慢慢聊');
     await expect(page.locator('.demon-ai-chip')).toContainText('OmniRoute 已响应');
     expect(aiCalls.length).toBeGreaterThan(0);
     expect(aiCalls[aiCalls.length - 1].url).toContain('/v1/chat/completions');
     expect(aiCalls[aiCalls.length - 1].body.model).toBe('auto');
+    expect(aiCalls[aiCalls.length - 1].body.messages[0].content).toContain('通用');
     expect(
       aiCalls[aiCalls.length - 1].body.messages.some(
         (message) => message.role === 'user' && message.content === '今天好累',
+      ),
+    ).toBe(true);
+    await page.locator('#demon-chat-input').fill('帮我写一句周报');
+    await page.locator('.demon-chat__send').click();
+    await expect.poll(() => aiCalls.length).toBe(2);
+    expect(
+      aiCalls[1].body.messages.some(
+        (message) => message.role === 'assistant' && message.content.includes('本恶魔陪你慢慢聊'),
+      ),
+    ).toBe(true);
+    expect(
+      aiCalls[1].body.messages.some(
+        (message) => message.role === 'user' && message.content === '帮我写一句周报',
       ),
     ).toBe(true);
   });

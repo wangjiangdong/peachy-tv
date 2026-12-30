@@ -20,7 +20,7 @@ const CHOICES = [
     id: 'record',
     label: '记录',
     en: 'VOICE',
-    desc: '恶魔娘 · 川渝开骂',
+    desc: '恶魔娘 · AI 助手',
     icon: MessagesSquare,
   },
 ];
